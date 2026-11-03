@@ -19,8 +19,8 @@
 
             <el-form ref="ruleFormRef" :rules="rules" :model="ruleForm" class="modern-form">
                 <el-form-item prop="username">
-                    <el-input 
-                        class="modern-input" 
+                    <el-input
+                        class="modern-input"
                         v-model="ruleForm.username"
                         placeholder="请输入账号"
                         :prefix-icon="User"
@@ -32,8 +32,8 @@
                 </el-form-item>
 
                 <el-form-item prop="password">
-                    <el-input 
-                        class="modern-input" 
+                    <el-input
+                        class="modern-input"
                         type="password"
                         show-password
                         v-model="ruleForm.password"
@@ -45,14 +45,7 @@
                     ></el-input>
                 </el-form-item>
 
-                <el-button 
-                    class="submit-btn" 
-                    type="primary"
-                    size="large"
-                    :loading="loading" 
-                    :disabled="loading"
-                    @click="onSubmit(ruleFormRef)"
-                >
+                <el-button class="submit-btn" type="primary" size="large" :loading="loading" :disabled="loading" @click="onSubmit(ruleFormRef)">
                     {{ loading ? '正在验证...' : '登 录' }}
                 </el-button>
             </el-form>
@@ -111,7 +104,7 @@ const initRive = () => {
             fit: Fit.Cover,
             alignment: Alignment.Center,
         }),
-        onStateChange: (event) => {
+        onStateChange: event => {
             const states = event?.data || [];
             if (states.length > 0) {
                 currentBearState = states[0];
@@ -189,12 +182,8 @@ onUnmounted(() => {
 });
 
 const rules = {
-    username: [
-        { required: true, message: '请输入账号', trigger: 'blur' },
-    ],
-    password: [
-        { required: true, message: '请输入密码', trigger: 'blur' },
-    ],
+    username: [{ required: true, message: '请输入账号', trigger: 'blur' }],
+    password: [{ required: true, message: '请输入密码', trigger: 'blur' }],
 };
 
 const ruleForm = reactive({
@@ -237,52 +226,43 @@ const onSubmit = formEl => {
         });
     };
 
+    // 封装失败/校验不通过触发器：重置 loading 并触发小熊沮丧动画
+    const triggerFail = () => {
+        loading.value = false;
+        setTimeout(() => {
+            if (failInput) failInput.fire();
+        }, 600);
+    };
+
     formEl.validate(async valid => {
-        if (valid) {
-            loading.value = true;
-            try {
-                const data = await loginApi(ruleForm);
-                if (data.code == 200) {
-                    triggerSuccess();
-
-                    menuInfoStore.getPerms(data.data.perms);
-                    userInfoStore.changeUserInfo(data.data.informationObject);
-
-                    // 载入用户专属的布局与主题配置
-                    const currentUid = data.data.informationObject?.id || data.data.informationObject?.userId;
-                    layoutStore.initUserLayout(currentUid);
-
-                    sessionStorage.setItem('token', data.data.token);
-                    sessionStorage.setItem('refreshToken', data.data.refreshToken);
-                    ElMessage.success(data.message || '登录成功');
-
-                    // 成功时保持 loading 状态直到跳转，彻底防止重复点击
-                    setTimeout(() => {
-                        router.push('/index');
-                    }, 2500);
-                } else {
-                    // 业务失败：关闭 loading 允许重新输入提交
-                    loading.value = false;
-                    setTimeout(() => {
-                        if (failInput) failInput.fire();
-                    }, 600);
-                    ElMessage.error(data.message || '账号或密码错误');
-                }
-            } catch (error) {
-                // 网络异常：关闭 loading 允许重新提交
-                loading.value = false;
-                setTimeout(() => {
-                    if (failInput) failInput.fire();
-                }, 600);
-                ElMessage.error(error.message || '网络连接异常');
-            }
-        } else {
-            // 表单校验未通过
-            loading.value = false;
-            setTimeout(() => {
-                if (failInput) failInput.fire();
-            }, 600);
+        if (!valid) {
+            triggerFail();
             return false;
+        }
+
+        loading.value = true;
+        try {
+            const data = await loginApi(ruleForm);
+            triggerSuccess();
+            menuInfoStore.getPerms(data.data.perms);
+            userInfoStore.changeUserInfo(data.data.informationObject);
+
+            // 载入用户专属的布局与主题配置
+            const currentUid = data.data.informationObject?.id || data.data.informationObject?.userId;
+            layoutStore.initUserLayout(currentUid);
+
+            sessionStorage.setItem('token', data.data.token);
+            sessionStorage.setItem('refreshToken', data.data.refreshToken);
+            ElMessage.success(data.message || '登录成功');
+
+            // 成功时保持 loading 状态直到跳转，彻底防止重复点击
+            setTimeout(() => {
+                router.push('/index');
+            }, 2500);
+        } catch (error) {
+            triggerFail();
+
+            
         }
     });
 };
@@ -298,11 +278,11 @@ const onSubmit = formEl => {
     justify-content: center;
     align-items: center;
     background-color: var(--el-bg-color-page, #f2f3f5);
-    background-image: 
+    background-image:
         radial-gradient(at 0% 0%, var(--el-color-primary-light-9, rgba(64, 158, 255, 0.08)) 0px, transparent 60%),
         radial-gradient(at 100% 100%, var(--el-color-primary-light-8, rgba(64, 158, 255, 0.12)) 0px, transparent 60%);
     overflow: hidden;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     transition: background-color 0.3s ease;
 }
 
@@ -325,7 +305,7 @@ const onSubmit = formEl => {
 .glow-2 {
     bottom: -120px;
     right: -120px;
-    background: radial-gradient(circle, var(--el-color-primary, #409EFF) 0%, transparent 70%);
+    background: radial-gradient(circle, var(--el-color-primary, #409eff) 0%, transparent 70%);
 }
 
 /* 核心登录卡片：使用 Element Plus 规范的 surface / overlay 变量 */
@@ -360,11 +340,14 @@ const onSubmit = formEl => {
     display: flex;
     justify-content: center;
     align-items: center;
-    box-shadow: 
+    box-shadow:
         0 12px 24px -6px rgba(0, 0, 0, 0.15),
         0 0 0 4px var(--el-bg-color-overlay, #ffffff),
         0 0 0 5px var(--el-border-color-lighter, #ebeef5);
-    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.3s ease, background-color 0.3s ease;
+    transition:
+        transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+        box-shadow 0.3s ease,
+        background-color 0.3s ease;
 }
 
 .bear-circle:hover {
@@ -445,7 +428,7 @@ const onSubmit = formEl => {
     height: 48px !important;
     border-radius: 12px;
     border: none;
-    background-color: var(--el-color-primary, #409EFF);
+    background-color: var(--el-color-primary, #409eff);
     font-size: 16px;
     font-weight: 600;
     color: #ffffff;
