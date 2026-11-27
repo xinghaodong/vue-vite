@@ -12,6 +12,9 @@
             <!-- 头部操作按钮区域 -->
             <template #tableHeader>
                 <el-button type="primary" :icon="Plus" @click="govueFlow()">新增表单</el-button>
+                <el-button type="success" plain :icon="MagicStick" @click="goAiCrudFactory">
+                    AI 一句话生成 CRUD
+                </el-button>
             </template>
 
             <!-- 状态插槽 -->
@@ -21,17 +24,51 @@
                 </el-tag>
             </template>
 
+            <!-- 运行模式标签 -->
+            <template #menuPublished="{ row }">
+                <el-tag v-if="row.menuPublished" type="success" effect="light">已发业务菜单</el-tag>
+                <el-tag v-else-if="row.crudPageCode" type="primary" effect="light">已接入台账</el-tag>
+                <el-tag v-else type="info" effect="plain">纯表单模板</el-tag>
+            </template>
+
             <!-- 操作列 -->
             <template #operation="{ row }">
-                <el-button type="primary" link @click="startOrStop(row)">
-                    {{ row.status == 2 ? '启用' : '禁用' }}
-                </el-button>
-                <el-button type="primary" link @click="handlePreview(row)">预览</el-button>
-                <el-button v-if="row.status == 1" type="success" link @click="handlePreview(row, 1)">发起</el-button>
-                <el-button type="primary" link @click="govueFlow(row)">编辑</el-button>
-                <el-button type="danger" link @click="handleDelete(row)">删除</el-button>
+                <div class="form-op-actions">
+                    <el-button type="primary" link @click="startOrStop(row)">
+                        {{ row.status == 2 ? '启用' : '禁用' }}
+                    </el-button>
+                    <el-button type="primary" link @click="handlePreview(row)">预览</el-button>
+                    <el-button
+                        v-if="row.status == 1"
+                        type="success"
+                        link
+                        @click="row.crudPageCode ? goRuntimePage(row) : handlePreview(row, 1)"
+                    >
+                        {{ row.crudPageCode ? '进入台账' : '发起' }}
+                    </el-button>
+                    <el-button
+                        link
+                        :type="row.menuPublished ? 'info' : 'warning'"
+                        :disabled="Boolean(row.menuPublished)"
+                        :title="row.menuPublished ? '已发布到系统菜单，如需修改权限请前往菜单资源管理' : '转为业务台账并发布菜单'"
+                        @click="handlePublishMenu(row)"
+                    >
+                        {{ row.menuPublished ? '已发菜单' : '发布菜单' }}
+                    </el-button>
+                    <el-button type="primary" link @click="govueFlow(row)">编辑</el-button>
+                    <el-button type="danger" link @click="handleDelete(row)">删除</el-button>
+                </div>
             </template>
         </ProTable>
+
+        <!-- 复用统一菜单弹窗 -->
+        <MenuFormDialog
+            v-model="menuDialogVisible"
+            :title="menuDialogTitle"
+            sub-title="已自动预填「业务应用」目录与运行页路由，请按需勾选授权角色"
+            :initial-data="menuInitialData"
+            @success="handlePublishMenuSuccess"
+        />
 
         <!-- 表单预览 / 发起审批 ProDialog -->
         <ProDialog
@@ -74,9 +111,11 @@
 import { ref, onActivated } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Plus } from '@element-plus/icons-vue';
+import { Plus, MagicStick } from '@element-plus/icons-vue';
 import DynamicForm from './components/DynamicForm.vue';
+import MenuFormDialog from '@/pages/systemSetting/components/MenuFormDialog.vue';
 import useUserInfoStore from '@/stores/user.js';
+import { convertFormDesignToCrudPage, syncParentCrudMenuRoles } from '@/api/lowcodeCrud';
 import {
     getFormDesignList as fetchDesignList,
     updateFormDesignStatus,
@@ -109,6 +148,10 @@ const dynamicFormRef = ref(null);
 const workflowList = ref([]);
 const selectedWorkflowId = ref(null);
 
+const menuDialogVisible = ref(false);
+const menuDialogTitle = ref('发布到系统菜单');
+const menuInitialData = ref({});
+
 const columns = [
     { type: 'index', label: '#', width: 60, align: 'center' },
     {
@@ -124,7 +167,7 @@ const columns = [
     {
         prop: 'status',
         label: '状态',
-        width: 120,
+        width: 110,
         align: 'center',
         search: {
             el: 'select',
@@ -136,6 +179,12 @@ const columns = [
             ],
             props: { placeholder: '请选择状态' },
         },
+    },
+    {
+        prop: 'menuPublished',
+        label: '运行模式',
+        width: 120,
+        align: 'center',
     },
     {
         prop: 'created_at',
@@ -167,7 +216,7 @@ const columns = [
             },
         },
     },
-    { prop: 'operation', label: '操作', width: 260, fixed: 'right', align: 'left' },
+    { prop: 'operation', label: '操作', width: 320, fixed: 'right', align: 'center', showOverflowTooltip: false },
 ];
 
 // ProTable 数据请求驱动适配 (直接解构透传，零冗余空值清洗)
@@ -249,6 +298,71 @@ const govueFlow = row => {
     });
 };
 
+const goAiCrudFactory = () => {
+    router.push('/home/lowcode-factory');
+};
+
+const goRuntimePage = row => {
+    if (!row?.crudPageCode) return;
+    router.push(`/home/lowcode-runtime/${row.crudPageCode}`);
+};
+
+const handlePublishMenu = async row => {
+    if (row?.menuPublished) return;
+    try {
+        const res = await convertFormDesignToCrudPage({
+            formDesignId: row.id,
+            name: row.name,
+        });
+        const data = res?.code === 200 ? res.data : null;
+        if (!data?.page) {
+            ElMessage.error(res?.message || '转化为业务台账失败');
+            return;
+        }
+        if (data.menuPublished) {
+            ElMessage.info('该表单已经发布过菜单');
+            proTableRef.value?.refresh();
+            return;
+        }
+
+        const page = data.page;
+        menuDialogTitle.value = `发布到系统菜单 · ${page.name}`;
+        menuInitialData.value = {
+            name: page.name || row.name,
+            parentId: data.defaultParentId || 0,
+            url: `lowcode-runtime/${page.code}`,
+            component: 'lowcodeCrud/CrudRuntimePage',
+            code: `lowcode_${page.code}`,
+            menutype: '1',
+            vuepage: '1',
+            isscreen: '1',
+            keepalive: '1',
+            icon: 'Grid',
+            sorts: 99,
+            perms: '',
+            roleIds: [],
+        };
+        menuDialogVisible.value = true;
+    } catch (err) {
+        ElMessage.error(err?.message || '准备发布菜单失败');
+    }
+};
+
+const handlePublishMenuSuccess = async ({ form } = {}) => {
+    if (form?.parentId && Array.isArray(form.roleIds) && form.roleIds.length > 0) {
+        try {
+            await syncParentCrudMenuRoles({
+                parentId: form.parentId,
+                roleIds: form.roleIds,
+            });
+        } catch {
+            // 容错
+        }
+    }
+    proTableRef.value?.refresh();
+    ElMessage.success('已发布到系统菜单！刷新或重新登录后侧边栏可见。');
+};
+
 const startOrStop = async row => {
     const data = await updateFormDesignStatus({
         id: row.id,
@@ -291,5 +405,14 @@ const handleDelete = async row => {
     margin: 0 0 16px 0;
     font-size: 16px;
     font-weight: 600;
+}
+.form-op-actions {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+.form-op-actions :deep(.el-button + .el-button) {
+    margin-left: 0;
 }
 </style>

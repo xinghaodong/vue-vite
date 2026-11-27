@@ -36,7 +36,10 @@
         v-else-if="column.isShow !== false"
         v-bind="column"
         :min-width="column.minWidth || 100"
-        :show-overflow-tooltip="column.showOverflowTooltip ?? true"
+        :show-overflow-tooltip="
+            column.showOverflowTooltip ??
+            (column.prop !== 'operation' && !$slots[column.slotName || column.prop])
+        "
     >
         <!-- 表头自定义渲染 -->
         <template v-if="$slots[`${column.prop}Header`] || column.renderHeader" #header="scope">
@@ -69,12 +72,45 @@
                 :is="column.render(scope)"
             />
 
-            <!-- (4) 自定义纯函数 Formatter -->
+            <!-- (4) 声明式字典 / 标签渲染 (enum + tag，兼容数组多选、级联路径与 0/false 边界值) -->
+            <template v-else-if="column.enum || column.tag">
+                <template v-if="Array.isArray(scope.row?.[column.prop])">
+                    <span v-if="!scope.row[column.prop].length">--</span>
+                    <span v-else-if="isTreeEnum(column.enum)">
+                        {{ getEnumLabelForValue(column, scope.row[column.prop]) }}
+                    </span>
+                    <div v-else-if="column.tag" class="table-tag-group">
+                        <el-tag
+                            v-for="(itemVal, idx) in scope.row[column.prop]"
+                            :key="`${idx}_${String(itemVal)}`"
+                            v-bind="getTagPropsForValue(column, itemVal)"
+                        >
+                            {{ getEnumLabelForValue(column, itemVal) }}
+                        </el-tag>
+                    </div>
+                    <span v-else>
+                        {{ scope.row[column.prop].map(v => getEnumLabelForValue(column, v)).join('、') }}
+                    </span>
+                </template>
+                <template v-else>
+                    <el-tag
+                        v-if="column.tag && hasDisplayValue(column, scope.row)"
+                        v-bind="getTagPropsForValue(column, scope.row?.[column.prop])"
+                    >
+                        {{ getEnumLabelForValue(column, scope.row?.[column.prop]) }}
+                    </el-tag>
+                    <span v-else>
+                        {{ getEnumLabelForValue(column, scope.row?.[column.prop]) }}
+                    </span>
+                </template>
+            </template>
+
+            <!-- (5) 自定义纯函数 Formatter -->
             <span v-else-if="column.formatter">
                 {{ column.formatter(scope.row, scope.column, scope.row[column.prop], scope.$index) }}
             </span>
 
-            <!-- (5) 默认常规纯文本展示（含空值兜底） -->
+            <!-- (6) 默认常规纯文本展示（含空值兜底） -->
             <span v-else>
                 {{ getCellValue(column, scope.row) }}
             </span>
@@ -96,6 +132,113 @@ const props = defineProps({
         default: () => ({})
     }
 });
+
+const VALID_TAG_TYPES = new Set(['primary', 'success', 'info', 'warning', 'danger']);
+
+const isEmptyValue = (val) => val === null || val === undefined || val === '';
+
+const normalizeObjectEnumEntry = (entryVal) => {
+    if (entryVal && typeof entryVal === 'object') {
+        return {
+            label: entryVal.label ?? entryVal.text ?? '--',
+            tagType: entryVal.tagType ?? entryVal.type
+        };
+    }
+    return { label: entryVal ?? '--' };
+};
+
+/**
+ * 在 column.enum 中安全查找字典项（优先严格匹配，兼容数字/字符串互转）
+ */
+const findEnumEntryByValue = (column, rawVal) => {
+    const enumData = column?.enum;
+    if (!enumData) return null;
+
+    if (Array.isArray(enumData)) {
+        const exact = enumData.find(item => item && item.value === rawVal);
+        if (exact) return exact;
+        if (!isEmptyValue(rawVal)) {
+            return (
+                enumData.find(
+                    item => item && !isEmptyValue(item.value) && String(item.value) === String(rawVal)
+                ) || null
+            );
+        }
+        return null;
+    }
+
+    if (typeof enumData === 'object') {
+        if (isEmptyValue(rawVal)) {
+            return Object.prototype.hasOwnProperty.call(enumData, '')
+                ? normalizeObjectEnumEntry(enumData[''])
+                : null;
+        }
+        const key = String(rawVal);
+        if (Object.prototype.hasOwnProperty.call(enumData, key)) {
+            return normalizeObjectEnumEntry(enumData[key]);
+        }
+    }
+
+    return null;
+};
+
+const hasDisplayValue = (column, row) => {
+    const rawVal = row?.[column.prop];
+    if (!isEmptyValue(rawVal)) return true;
+    return Boolean(findEnumEntryByValue(column, rawVal));
+};
+
+const isTreeEnum = (enumData) =>
+    Array.isArray(enumData) && enumData.some(item => Array.isArray(item?.children) && item.children.length > 0);
+
+const findNodeInList = (list, targetVal) => {
+    if (!Array.isArray(list)) return null;
+    const exact = list.find(item => item && item.value === targetVal);
+    if (exact) return exact;
+    if (!isEmptyValue(targetVal)) {
+        return list.find(item => item && !isEmptyValue(item.value) && String(item.value) === String(targetVal)) || null;
+    }
+    return null;
+};
+
+const getEnumLabelForValue = (column, rawVal) => {
+    if (Array.isArray(rawVal) && isTreeEnum(column?.enum)) {
+        if (rawVal.length === 0) return '--';
+        let currentList = column.enum;
+        const labels = [];
+        for (const seg of rawVal) {
+            const matched = findNodeInList(currentList, seg);
+            if (matched) {
+                labels.push(matched.label ?? String(seg));
+                currentList = Array.isArray(matched.children) ? matched.children : [];
+            } else {
+                labels.push(String(seg));
+                currentList = [];
+            }
+        }
+        return labels.join(' / ');
+    }
+    const entry = findEnumEntryByValue(column, rawVal);
+    if (entry && entry.label !== undefined && entry.label !== null && entry.label !== '') {
+        return entry.label;
+    }
+    if (typeof rawVal === 'boolean') {
+        return rawVal ? '是' : '否';
+    }
+    return !isEmptyValue(rawVal) ? rawVal : '--';
+};
+
+const getTagPropsForValue = (column, rawVal) => {
+    const entry = findEnumEntryByValue(column, rawVal);
+    const baseProps = typeof column.tag === 'object' && column.tag !== null ? { ...column.tag } : {};
+    const rawType = entry?.tagType ?? entry?.type ?? baseProps.type;
+    if (rawType && VALID_TAG_TYPES.has(rawType)) {
+        baseProps.type = rawType;
+    } else if (!baseProps.type) {
+        baseProps.type = 'info';
+    }
+    return baseProps;
+};
 
 /**
  * 解析动态组件：支持字符串（'el-link' / 'a' / 'span'）或实际 Vue 组件对象
@@ -139,6 +282,22 @@ const getComponentEvents = (column, row, index) => {
     return events;
 };
 
+const stripHtmlTags = (val) => {
+    if (typeof val !== 'string') return val;
+    return val
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/gi, ' ')
+        .replace(/&lt;/gi, '<')
+        .replace(/&gt;/gi, '>')
+        .replace(/&amp;/gi, '&')
+        .replace(/&quot;/gi, '"')
+        .replace(/&#39;/gi, "'")
+        .replace(/\s+/g, ' ')
+        .trim();
+};
+
 /**
  * 获取单元格纯文本值与兜底
  */
@@ -146,7 +305,26 @@ const getCellValue = (column, row) => {
     if (column.formatter && typeof column.formatter === 'function') {
         return column.formatter(row);
     }
-    const rawVal = row[column.prop];
+    let rawVal = row[column.prop];
+    if (Array.isArray(rawVal)) {
+        if (rawVal.length === 0) return '--';
+        if (isTreeEnum(column?.enum)) {
+            return getEnumLabelForValue(column, rawVal);
+        }
+        return rawVal.join(' / ');
+    }
+    if (column.stripHtml && typeof rawVal === 'string') {
+        rawVal = stripHtmlTags(rawVal);
+    }
     return (rawVal !== null && rawVal !== undefined && rawVal !== '') ? rawVal : '--';
 };
 </script>
+
+<style scoped>
+.table-tag-group {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+}
+</style>

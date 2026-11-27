@@ -54,184 +54,13 @@
             </template>
         </ProTable>
 
-        <ProDialog
+        <MenuFormDialog
             v-model="dialogVisible"
-            :title="form.id ? '修改菜单' : '新增菜单'"
-            width="680px"
-            :on-confirm="() => onSubmit(ruleFormRef)"
-        >
-            <el-form :model="form" :label-width="formLabelWidth" :rules="rules" ref="ruleFormRef">
-                <el-row>
-                    <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                        <el-form-item label="菜单名称" prop="name">
-                            <el-input v-model="form.name" autocomplete="off" />
-                        </el-form-item>
-                    </el-col>
-                    <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                        <el-form-item label="上级菜单" prop="parentId">
-                            <el-tree-select
-                                @change="val => handleUnitChange(val)"
-                                v-model="form.parentId"
-                                node-key="id"
-                                :data="treeData"
-                                :props="treeProps"
-                                :default-expanded-keys="[0]"
-                                check-strictly
-                                :render-after-expand="false"
-                                placeholder="请选择上级菜单"
-                            />
-                        </el-form-item>
-                    </el-col>
-                    <!-- <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                    <el-form-item label="菜单地址" prop="url">
-                        <el-input v-model="form.url" autocomplete="off" />
-                    </el-form-item>
-                </el-col> -->
-                    <el-col :xs="12" :sm="12" :md="12" :lg="12" :xl="24">
-                        <el-form-item label="资源类型" prop="menutype">
-                            <el-radio-group v-model="form.menutype">
-                                <el-radio :value="'1'" border>菜单</el-radio>
-                                <el-radio :value="'2'" border>按钮</el-radio>
-                            </el-radio-group>
-                        </el-form-item>
-                    </el-col>
-                    <el-col :xs="12" :sm="12" :md="12" :lg="12" :xl="24">
-                        <el-form-item label="是否全屏" prop="isscreen">
-                            <template #label>
-                                <el-tooltip content="选择是的话打开此页面会去掉左侧菜单和头部，只展示该菜单内容" placement="top">
-                                    <el-icon class="iconsStyle"><InfoFilled /></el-icon>
-                                </el-tooltip>
-                                是否全屏
-                            </template>
-                            <el-radio-group v-model="form.isscreen">
-                                <el-radio value="2" border>是</el-radio>
-                                <el-radio value="1" border>否</el-radio>
-                            </el-radio-group>
-                        </el-form-item>
-                    </el-col>
-                    <el-col :xs="12" :sm="12" :md="12" :lg="12" :xl="12">
-                        <el-form-item label="资源序号" prop="sorts">
-                            <el-input-number v-model="form.sorts" placeholder="请输入"></el-input-number>
-                        </el-form-item>
-                    </el-col>
-
-                    <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                        <el-form-item prop="code">
-                            <template #label>
-                                <el-tooltip content="资源的唯一编码，菜单的是组件名称" placement="top">
-                                    <el-icon class="iconsStyle"><InfoFilled /></el-icon>
-                                </el-tooltip>
-                                资源编码
-                            </template>
-                            <el-input v-model="form.code" placeholder="请输入" clearable />
-                        </el-form-item>
-                    </el-col>
-                    <!-- <el-col :xs="12" :sm="12" :md="12" :lg="12" :xl="12" v-show="form.menutype === 1">
-                        <el-form-item label="是否外链" prop="outlink">
-                            <el-radio v-model="form.outlink" :label="1" border>是</el-radio>
-                            <el-radio v-model="form.outlink" :label="0" border>否</el-radio>
-                        </el-form-item>
-                    </el-col> -->
-                    <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                        <el-form-item prop="">
-                            <template #label>
-                                <el-tooltip content="访问的路由地址，如：`/user`，如外网地址需内链访问则以`http(s)://`开头" placement="top">
-                                    <el-icon class="iconsStyle"><InfoFilled /></el-icon>
-                                </el-tooltip>
-                                路由路径
-                            </template>
-                            <el-input v-model="form.url" placeholder="请输入"></el-input>
-                        </el-form-item>
-                    </el-col>
-                    <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                        <el-form-item label="" prop="component">
-                            <template #label>
-                                <el-tooltip content="pages下组件位置 以/开头" placement="top">
-                                    <el-icon class="iconsStyle"><InfoFilled /></el-icon>
-                                </el-tooltip>
-                                组件位置
-                            </template>
-                            <el-input v-model="form.component" placeholder="请输入"></el-input>
-                        </el-form-item>
-                    </el-col>
-                    <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                        <el-form-item label="" prop="perms">
-                            <template #label>
-                                <el-tooltip content="权限唯一标识，如：`user:add`，模块名：功能名" placement="top">
-                                    <el-icon class="iconsStyle"><InfoFilled /></el-icon>
-                                </el-tooltip>
-                                权限标识
-                            </template>
-                            <el-input v-model="form.perms" placeholder="请输入"></el-input>
-                        </el-form-item>
-                    </el-col>
-                    <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                        <!-- 角色 下拉多选 -->
-                        <el-form-item label="资源角色" prop="roleIds">
-                            <el-select v-model="form.roleIds" multiple placeholder="请选择">
-                                <el-option v-for="item in roleList" :key="item.id" :label="item.name" :value="item.id" />
-                            </el-select>
-                        </el-form-item>
-                    </el-col>
-                    <!-- <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                        <el-form-item label="是否有效" prop="states">
-                            <el-radio v-model="form.states" :label="1" border>是</el-radio>
-                            <el-radio v-model="form.states" :label="0" border>否</el-radio>
-                        </el-form-item>
-                    </el-col> -->
-                    <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                        <el-form-item label="是否缓存" prop="keepalive">
-                            <el-radio v-model="form.keepalive" :label="'1'" border>是</el-radio>
-                            <el-radio v-model="form.keepalive" :label="'0'" border>否</el-radio>
-                        </el-form-item>
-                    </el-col>
-
-                    <el-col :xs="24" :sm="24" :md="24" :lg="24" :xl="24">
-                        <el-form-item label="菜单图标" prop="icon">
-                            <el-col :span="22">
-                                <el-popover
-                                    ref="iconListPopover"
-                                    :width="500"
-                                    popper-class="mod-menu__icon-popover"
-                                    placement="top-start"
-                                    trigger="click"
-                                    popper-style="height: 520px;"
-                                    :visible="visible"
-                                    @before-leave="handlePopoverClose"
-                                >
-                                    <div class="popover-title">请选择图标</div>
-                                    <el-scrollbar style="height: 95%" wrap-style="overflow-x:hidden;">
-                                        <div class="mod-menu__icon-list">
-                                            <el-button
-                                                v-for="(item, index) in iconList"
-                                                :key="index"
-                                                class="buttonP"
-                                                style="font-size: 16px"
-                                                @click="iconActiveHandle(item.value)"
-                                                :class="{ 'is-active': item.value === form.icon }"
-                                            >
-                                                <el-icon>
-                                                    <component :is="item.value" />
-                                                </el-icon>
-                                            </el-button>
-                                        </div>
-                                    </el-scrollbar>
-                                    <template #reference>
-                                        <el-input v-model="form.icon" @click="visible = true" :readonly="true" placeholder="请选择菜单图标">
-                                            <template #prepend>
-                                                <el-icon v-if="form.icon" class="tooltip-icon">
-                                                    <component :is="form.icon" />
-                                                </el-icon>
-                                            </template>
-                                        </el-input>
-                                    </template>
-                                </el-popover>
-                            </el-col>
-                        </el-form-item>
-                    </el-col>
-                </el-row>
-            </el-form>
-        </ProDialog>
+            :initial-data="menuFormInitialData"
+            :tree-data="treeData"
+            :role-list="roleList"
+            @success="getTreeData"
+        />
 
         <ProDialog
             v-model="dialogSortTree"
@@ -259,17 +88,15 @@
 defineOptions({
     name: 'resourceManagement',
 });
-import { ref, reactive, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { ref, onMounted, nextTick } from 'vue';
 import { Plus, Sort } from '@element-plus/icons-vue';
-import * as ElementPlusIconsVue from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import useUserInfoStore from '@/stores/user'; //引入仓库
 import { storeToRefs } from 'pinia'; //引入pinia转换
 import Sortable from 'sortablejs';
+import MenuFormDialog from './components/MenuFormDialog.vue';
 import {
     getMenuList as fetchMenuList,
-    addMenu,
-    updateMenu,
     deleteMenu,
     getMenuDetail,
     getMenusByPid,
@@ -277,6 +104,7 @@ import {
 } from '@/api/menu';
 import { getRoleList } from '@/api/role';
 const dialogVisible = ref(false);
+const menuFormInitialData = ref({});
 const userInfoStore = useUserInfoStore();
 
 const { userInfo } = storeToRefs(userInfoStore); // 响应式
@@ -284,8 +112,6 @@ const proTableRef = ref(null);
 const expandRowKeys = ref([]);
 const sortTableRef = ref(null);
 const aimessage = ref('');
-const formLabelWidth = '100px';
-const ruleFormRef = ref();
 
 // ProTable 列配置
 const columns = [
@@ -334,34 +160,10 @@ const columns = [
         align: 'center'
     }
 ];
-const treeProps = {
-    children: 'children',
-    label: 'name',
-};
-const rules = {
-    name: [{ required: true, message: '请输入菜单名字', trigger: 'blur' }],
-    parentId: [{ required: false, message: '请选择上级菜单', trigger: 'change' }],
-    url: [{ required: false, message: '请输入菜单地址', trigger: 'blur' }],
-    code: [{ required: true, message: '请输入菜单编码', trigger: 'blur' }],
-    sorts: [{ required: true, message: '请输入菜单序号', trigger: 'blur' }],
-    menutype: [{ required: true, message: '请选择菜单类型', trigger: ['change', 'blur'] }],
-};
-const visible = ref(false);
 const dialogSortTree = ref(false);
 const tableData = ref([]);
-// 示例的图标列表
-const iconList = ref(
-    Object.keys(ElementPlusIconsVue).map(item => ({
-        value: item,
-    }))
-);
-const formTemplate = { name: '', parentId: 0, url: '', component: '', sorts: 1, keepalive: '1', icon: '', menutype: '1', perms: '', code: '', roleIds: [], isscreen: '1' };
-let form = reactive({ ...formTemplate });
 const treeData = ref(null);
 const roleList = ref([]);
-const handleClose = done => {
-    done();
-};
 
 const dragSort = () => {
     console.log(sortTableRef.value.$el);
@@ -381,33 +183,8 @@ const dragSort = () => {
 };
 
 const add = () => {
+    menuFormInitialData.value = {};
     dialogVisible.value = true;
-    form = reactive(JSON.parse(JSON.stringify(formTemplate)));
-    resetForm(ruleFormRef);
-};
-const handleUnitChange = val => {};
-// 重置表单
-const resetForm = () => {
-    if (ruleFormRef.value) ruleFormRef.value.resetFields();
-};
-// 处理图标点击事件
-const iconActiveHandle = iconValue => {
-    visible.value = false; // 关闭弹出框
-    form.icon = iconValue;
-};
-
-// 点击空白区域关闭弹出框
-const handlePopoverClose = () => {
-    visible.value = false;
-};
-
-// 检测点击空白区域
-// 监听点击空白区域关闭弹出框
-const handleClickOutside = event => {
-    const popoverEl = document.querySelector('.mod-menu__icon-popover');
-    if (popoverEl && !popoverEl.contains(event.target)) {
-        visible.value = false; // 点击外部区域时关闭弹出框
-    }
 };
 
 // 菜单排序保存
@@ -440,32 +217,8 @@ const getSortData = async pid => {
     }
 };
 
-const onSubmit = async formEl => {
-    if (!formEl) return false;
-
-    // 1. 表单校验：校验失败返回 false，由 ProDialog 自动拦截且不关闭弹窗
-    const valid = await formEl.validate().catch(() => false);
-    if (!valid) return false;
-
-    console.log(form);
-    try {
-        if (form.parentId == 0) {
-            form.parentId = '';
-        }
-        const isEdit = Boolean(form.id);
-        const api = isEdit ? updateMenu : addMenu;
-        const res = await api(form);
-        ElMessage.success(res?.message);
-        getTreeData();
-        // ProDialog 自动关闭弹窗并结束 loading，无需手动设置 dialogVisible.value = false
-    } catch (err) {
-        console.error('保存菜单异常:', err);
-        return false;
-    }
-};
 // 删除菜单
 const handleDelete = async row => {
-    // 弹框提示 校验
     ElMessageBox
         .confirm('确定要删除吗?', '提示', {
             type: 'warning',
@@ -478,15 +231,16 @@ const handleDelete = async row => {
             }
         });
 };
+
 // 修改菜单
 const handleEdit = async row => {
-    dialogVisible.value = true;
-    // 调用详情接口
     const data = await getMenuDetail({ id: row.id });
-    Object.assign(form, data.data);
-    if (!data.data.parentId) {
-        form.parentId = 0;
-    }
+    const detail = data?.data || {};
+    menuFormInitialData.value = {
+        ...detail,
+        parentId: detail.parentId ?? 0,
+    };
+    dialogVisible.value = true;
 };
 
 // 获取菜单树列表（透传给 ProTable 的 request-api）
@@ -545,19 +299,12 @@ const getParentMenuTree = tableTreeDdata => {
 
 onMounted(async () => {
     try {
-        // 监听点击事件
-        document.addEventListener('mousedown', handleClickOutside);
         // 加载角色下拉列表
         const res = await getRoleList();
         roleList.value = res.data || [];
     } catch (error) {
         console.error('失败信息:', error);
     }
-});
-onBeforeUnmount(() => {
-    document.removeEventListener('mousedown', handleClickOutside);
-    // window.removeEventListener('onmessageWS', getSocketData);
-    // proxy.$websocket.close();
 });
 </script>
 

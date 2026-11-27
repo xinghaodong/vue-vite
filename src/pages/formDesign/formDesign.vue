@@ -122,7 +122,7 @@
                     <div v-if="currentItem">
                         <el-form label-width="85px" label-position="left" size="small">
                             <!-- 仅基础录入字段展示通用基础属性（纯布局容器如 Grid/Card/Tabs/Subform 零脏属性） -->
-                            <template v-if="!currentItem.slots">
+                            <template v-if="!currentItem.slots && currentItem.props">
                                 <div class="config-section-title">基础属性</div>
                                 <el-form-item label="标签名称">
                                     <el-input v-model="currentItem.props.label" />
@@ -130,7 +130,7 @@
                                 <el-form-item label="绑定字段">
                                     <el-input v-model="currentItem.id" placeholder="英文标识，如: reason, amount" />
                                 </el-form-item>
-                                <el-form-item label="占位提示" v-if="currentItem.props.placeholder !== undefined">
+                                <el-form-item label="占位提示" v-if="currentItem.props?.placeholder !== undefined">
                                     <el-input v-model="currentItem.props.placeholder" />
                                 </el-form-item>
                                 <el-form-item label="是否必填">
@@ -145,15 +145,15 @@
                             <div class="config-section-title">{{ currentItem.slots ? '容器属性' : '专有属性' }}</div>
                             <component
                                 :is="activeSettingComponent"
-                                v-if="activeSettingComponent"
+                                v-if="activeSettingComponent && (currentItem.slots || currentItem.props)"
                                 :element="currentItem"
-                                :props-data="currentItem.props"
+                                :props-data="currentItem.props || {}"
                                 :slots-data="currentItem.slots"
                                 :type="currentItem.type"
                             />
 
                             <!-- 计算字段配置 (非容器组件支持) -->
-                            <template v-if="!currentItem.slots">
+                            <template v-if="!currentItem.slots && currentItem.props">
                                 <div class="config-section-title">联动与计算</div>
                                 <ComputedFieldSetting :item="currentItem" :available-fields="getAvailableFields()" :available-subforms="getAvailableSubforms()" />
                             </template>
@@ -295,6 +295,46 @@
                 </div>
             </template>
         </ProDialog>
+
+        <!-- 新增表单保存后的使用方式选择弹窗 -->
+        <ProDialog
+            v-model="publishChoiceVisible"
+            title="表单创建成功 · 选择使用方式"
+            sub-title="你可以沿用纯表单审批模板模式，也可以直接生成业务台账并发布到系统菜单"
+            width="540px"
+            :show-footer="false"
+            @close="finishCreateFlow"
+        >
+            <div class="publish-choice-grid">
+                <div class="publish-choice-card" @click="handleChooseTemplateOnly">
+                    <div class="choice-title">1. 保持纯表单模板（不建菜单）</div>
+                    <div class="choice-desc">
+                        沿用原有方式，仅保存到「表单模型管理」，适合零碎一次性审批申请或后续按需手动发布。
+                    </div>
+                    <el-button style="margin-top: 12px" plain>仅保存并返回列表</el-button>
+                </div>
+
+                <div class="publish-choice-card publish-choice-card--primary" @click="handleChoosePublishToMenu">
+                    <div class="choice-title">2. 转为业务台账并发布菜单（推荐）</div>
+                    <div class="choice-desc">
+                        自动生成台账运行页（支持增删改查、审批状态追踪与独立菜单入口），并立即配置「业务应用」菜单与访问角色。
+                    </div>
+                    <el-button type="primary" :loading="convertingToMenu" style="margin-top: 12px">
+                        立即弹出菜单配置
+                    </el-button>
+                </div>
+            </div>
+        </ProDialog>
+
+        <!-- 复用统一菜单管理弹窗 -->
+        <MenuFormDialog
+            v-model="menuDialogVisible"
+            :title="menuDialogTitle"
+            sub-title="已自动预填「业务应用」上级目录与运行页路由，请按需勾选授权角色"
+            :initial-data="menuInitialData"
+            @success="handleMenuPublishSuccess"
+            @update:model-value="handleMenuDialogToggle"
+        />
     </div>
 </template>
 
@@ -332,11 +372,13 @@ import { useHistory } from './hooks/useHistory.js';
 import DynamicForm from './components/DynamicForm.vue';
 import DesignItemRenderer from './designer/DesignItemRenderer.vue';
 import ComputedFieldSetting from './designer/ComputedFieldSetting.vue';
+import MenuFormDialog from '@/pages/systemSetting/components/MenuFormDialog.vue';
 import { getFormDesignDetail, updateFormDesign, addFormDesign } from '@/api/formDesign';
+import { convertFormDesignToCrudPage, syncParentCrudMenuRoles } from '@/api/lowcodeCrud';
 import { useTabs } from '@/composables/useTabs';
 
 const route = useRoute();
-const { idkey } = route.query;
+const { idkey, from } = route.query;
 const { closeCurrentAndGo } = useTabs();
 
 // 图标字典
@@ -475,6 +517,22 @@ onUnmounted(() => {
     window.removeEventListener('keydown', handleKeyDown);
 });
 
+const sanitizeDesignSchema = items => {
+    if (!Array.isArray(items)) return [];
+    return items
+        .filter(item => item && typeof item === 'object' && !Array.isArray(item) && (item.type || item.slots || item.props))
+        .map(item => {
+            if (item.slots && typeof item.slots === 'object' && !Array.isArray(item.slots)) {
+                const nextSlots = {};
+                Object.entries(item.slots).forEach(([slotKey, slotList]) => {
+                    nextSlots[slotKey] = sanitizeDesignSchema(slotList);
+                });
+                return { ...item, slots: nextSlots };
+            }
+            return item;
+        });
+};
+
 const getDesignDetail = async () => {
     try {
         const res = await getFormDesignDetail({ id: idkey });
@@ -484,7 +542,10 @@ const getDesignDetail = async () => {
                 description: res.data.description,
                 status: res.data.status,
             });
-            formItems.value = JSON.parse(res.data.schema || '[]');
+            const rawSchema = typeof res.data.schema === 'string'
+                ? JSON.parse(res.data.schema || '[]')
+                : res.data.schema;
+            formItems.value = sanitizeDesignSchema(rawSchema);
             if (formItems.value.length > 0) {
                 selectItem(formItems.value[0]);
             }
@@ -621,6 +682,90 @@ const getAvailableSubforms = () => {
     return subforms;
 };
 
+const publishChoiceVisible = ref(false);
+const convertingToMenu = ref(false);
+const createdFormId = ref(null);
+const menuDialogVisible = ref(false);
+const menuDialogTitle = ref('发布到系统菜单');
+const menuInitialData = ref({});
+let menuSubmitted = false;
+
+const finishCreateFlow = () => {
+    publishChoiceVisible.value = false;
+    closeCurrentAndGo({
+        path: from === 'lowcode' ? '/home/lowcode-factory' : '/home/formDesignList',
+        state: { needRefresh: true },
+    });
+};
+
+const handleChooseTemplateOnly = () => {
+    finishCreateFlow();
+};
+
+const handleChoosePublishToMenu = async () => {
+    if (!createdFormId.value || convertingToMenu.value) return;
+    convertingToMenu.value = true;
+    try {
+        const res = await convertFormDesignToCrudPage({
+            formDesignId: createdFormId.value,
+            name: formConfig.name,
+        });
+        const data = res?.code === 200 ? res.data : null;
+        if (!data?.page) {
+            ElMessage.error(res?.message || '转化为业务台账失败');
+            return;
+        }
+
+        const page = data.page;
+        const defaultParentId = data.defaultParentId || 0;
+        menuSubmitted = false;
+        publishChoiceVisible.value = false;
+        menuDialogTitle.value = `发布到系统菜单 · ${page.name}`;
+        menuInitialData.value = {
+            name: page.name || formConfig.name,
+            parentId: defaultParentId,
+            url: `lowcode-runtime/${page.code}`,
+            component: 'lowcodeCrud/CrudRuntimePage',
+            code: `lowcode_${page.code}`,
+            menutype: '1',
+            vuepage: '1',
+            isscreen: '1',
+            keepalive: '1',
+            icon: 'Grid',
+            sorts: 99,
+            perms: '',
+            roleIds: [],
+        };
+        menuDialogVisible.value = true;
+    } catch (err) {
+        ElMessage.error(err?.message || '生成台账配置失败');
+    } finally {
+        convertingToMenu.value = false;
+    }
+};
+
+const handleMenuPublishSuccess = async ({ form } = {}) => {
+    menuSubmitted = true;
+    if (form?.parentId && Array.isArray(form.roleIds) && form.roleIds.length > 0) {
+        try {
+            await syncParentCrudMenuRoles({
+                parentId: form.parentId,
+                roleIds: form.roleIds,
+            });
+        } catch {
+            // 容错不阻塞
+        }
+    }
+    ElMessage.success('已发布到业务应用菜单！刷新或重登后即可在侧边栏使用。');
+    finishCreateFlow();
+};
+
+const handleMenuDialogToggle = val => {
+    if (!val && !menuSubmitted) {
+        finishCreateFlow();
+    }
+};
+
 // 保存表单结构至后端
 const saveFormSchema = async () => {
     try {
@@ -639,9 +784,15 @@ const saveFormSchema = async () => {
 
         const res = idkey ? await updateFormDesign(payload) : await addFormDesign(payload);
         if (res.code === 200) {
+            if (!idkey && res?.data?.id) {
+                createdFormId.value = res.data.id;
+                ElMessage.success('表单创建成功！请选择后续使用方式');
+                publishChoiceVisible.value = true;
+                return;
+            }
             ElMessage.success(idkey ? '表单已成功更新！' : '表单已成功保存！');
             closeCurrentAndGo({
-                path: '/home/formDesignList',
+                path: from === 'lowcode' ? '/home/lowcode-factory' : '/home/formDesignList',
                 state: { needRefresh: true },
             });
         } else {
@@ -1129,5 +1280,46 @@ const handleResetPreview = () => {
     height: 4px;
     background: var(--el-text-color-secondary);
     border-radius: 10px;
+}
+
+.publish-choice-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+}
+
+.publish-choice-card {
+    padding: 16px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 10px;
+    background: var(--el-fill-color-blank);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.publish-choice-card:hover {
+    border-color: var(--el-color-primary-light-5);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.06);
+}
+
+.publish-choice-card--primary {
+    border-color: var(--el-color-primary-light-5);
+    background: var(--el-color-primary-light-9);
+}
+
+.choice-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+    margin-bottom: 8px;
+}
+
+.choice-desc {
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--el-text-color-secondary);
 }
 </style>

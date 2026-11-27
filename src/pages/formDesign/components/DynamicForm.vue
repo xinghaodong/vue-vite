@@ -21,6 +21,7 @@
 <script setup>
 import { ref, reactive, watch, computed, shallowRef, provide } from 'vue';
 import { oGet } from '@/utils/request';
+import { getDictDataByType } from '@/api/dict';
 import FormItemRenderer from './FormItemRenderer.vue';
 import { formulaHelpers } from '../utils/formula.js';
 import { traverseWidgets } from '../widgets/index.js';
@@ -250,6 +251,29 @@ const loadFieldOptions = async field => {
         }
     }
 
+    if (field.props?.dictCode) {
+        loadingMap[field.id] = true;
+        try {
+            const res = await getDictDataByType(field.props.dictCode);
+            const raw = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+            const formatted = raw.map(d => ({
+                label: d.label ?? d.dictLabel ?? String(d.value ?? d.dictValue ?? ''),
+                value: d.value ?? d.dictValue ?? d,
+            }));
+            optionsMap[field.id] = formatted;
+            if (formatted.length === 1 && innerData.value[field.id] === undefined) {
+                innerData.value[field.id] = formatted[0].value;
+                emit('update:modelValue', { ...innerData.value });
+            }
+        } catch (err) {
+            console.error(`加载数据字典失败 [${field.props.dictCode}]:`, err);
+            optionsMap[field.id] = [];
+        } finally {
+            loadingMap[field.id] = false;
+        }
+        return;
+    }
+
     if (!field.props?.apiUrl) return;
 
     loadingMap[field.id] = true;
@@ -311,7 +335,7 @@ watch(
                 field.props?.apiUrl?.includes('/internalusers/getUserInfo')
             );
 
-            if (field.props?.apiUrl || isCurrentUserTarget) {
+            if (field.props?.dictCode || field.props?.apiUrl || isCurrentUserTarget) {
                 loadFieldOptions(field);
             }
         });

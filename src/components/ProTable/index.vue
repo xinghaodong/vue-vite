@@ -195,6 +195,28 @@ const tableColumns = reactive(
     }))
 );
 
+// 监听外部动态 columns 变化（支持低代码运行时动态加载列或流式预览更新）
+watch(
+    () => props.columns,
+    (newCols = []) => {
+        const nextCols = newCols.map(col => ({
+            ...col,
+            isShow: col.isShow ?? true
+        }));
+        tableColumns.splice(0, tableColumns.length, ...nextCols);
+        newCols.forEach(item => {
+            if (item.search && item.search.defaultValue !== undefined) {
+                const key = item.search.key ?? item.prop;
+                searchInitParam.value[key] = item.search.defaultValue;
+                if (searchParam.value[key] === undefined) {
+                    searchParam.value[key] = item.search.defaultValue;
+                }
+            }
+        });
+    },
+    { deep: true }
+);
+
 // 判断是否存在筛选项
 const hasSearchColumns = computed(() => {
     return props.columns.some(col => Boolean(col.search));

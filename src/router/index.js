@@ -45,6 +45,25 @@ const router = createRouter({
                     component: () => import('@/pages/componentLibrary/dialogDemo.vue'),
                     meta: { title: 'ProDialog & ProDrawer 交互演示' },
                 },
+                {
+                    path: '/lowcode-factory',
+                    alias: '/home/lowcode-factory',
+                    name: 'lowcodeFactory',
+                    component: () => import('@/pages/lowcodeCrud/AiCrudFactory.vue'),
+                    meta: { title: 'AI 一句话生成 CRUD' },
+                },
+                {
+                    path: '/lowcode-runtime/:code?',
+                    name: 'lowcodeRuntime',
+                    component: () => import('@/pages/lowcodeCrud/CrudRuntimePage.vue'),
+                    meta: { title: '低代码 CRUD 运行页' },
+                },
+                {
+                    path: '/home/lowcode-runtime/:code?',
+                    name: 'homeLowcodeRuntime',
+                    component: () => import('@/pages/lowcodeCrud/CrudRuntimePage.vue'),
+                    meta: { title: '低代码 CRUD 运行页' },
+                },
             ],
         },
         {

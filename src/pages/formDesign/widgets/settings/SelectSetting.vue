@@ -50,7 +50,28 @@
             </div>
         </el-form-item>
 
-        <!-- 2. 动态后端接口配置 -->
+        <!-- 2. 数据字典绑定 -->
+        <el-form-item label="数据字典">
+            <el-select
+                v-model="propsData.dictCode"
+                clearable
+                filterable
+                placeholder="可选绑定系统数据字典"
+                style="width: 100%"
+            >
+                <el-option
+                    v-for="dict in dictTypeList"
+                    :key="dict.dictType"
+                    :label="`${dict.dictName} (${dict.dictType})`"
+                    :value="dict.dictType"
+                />
+            </el-select>
+            <div class="field-hint">
+                说明：绑定数据字典后，运行时自动拉取字典项并同步 Tag 配色，优先级高于静态选项。
+            </div>
+        </el-form-item>
+
+        <!-- 3. 动态后端接口配置 -->
         <el-form-item label="动态数据源">
             <el-input 
                 v-model="propsData.apiUrl" 
@@ -89,7 +110,9 @@
 </template>
 
 <script setup>
+import { ref, onMounted } from 'vue';
 import { Delete } from '@element-plus/icons-vue';
+import { listAllDictTypes } from '@/api/dict';
 
 const props = defineProps({
     // 当前选中组件的 props 数据对象
@@ -102,6 +125,17 @@ const props = defineProps({
         type: String,
         default: 'select',
     },
+});
+
+const dictTypeList = ref([]);
+
+onMounted(async () => {
+    try {
+        const res = await listAllDictTypes();
+        dictTypeList.value = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+    } catch {
+        dictTypeList.value = [];
+    }
 });
 
 // 新增一行静态选项
