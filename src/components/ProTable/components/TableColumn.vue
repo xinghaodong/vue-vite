@@ -148,23 +148,28 @@ const normalizeObjectEnumEntry = (entryVal) => {
 };
 
 /**
- * 在 column.enum 中安全查找字典项（优先严格匹配，兼容数字/字符串互转）
+ * 在 column.enum 中安全查找字典项（优先严格匹配，兼容数字/字符串互转与树形 children 递归）
  */
 const findEnumEntryByValue = (column, rawVal) => {
     const enumData = column?.enum;
     if (!enumData) return null;
 
     if (Array.isArray(enumData)) {
-        const exact = enumData.find(item => item && item.value === rawVal);
-        if (exact) return exact;
-        if (!isEmptyValue(rawVal)) {
-            return (
-                enumData.find(
-                    item => item && !isEmptyValue(item.value) && String(item.value) === String(rawVal)
-                ) || null
-            );
-        }
-        return null;
+        const searchTree = (nodes) => {
+            for (const item of nodes) {
+                if (!item || typeof item !== 'object') continue;
+                if (item.value === rawVal) return item;
+                if (!isEmptyValue(rawVal) && !isEmptyValue(item.value) && String(item.value) === String(rawVal)) {
+                    return item;
+                }
+                if (Array.isArray(item.children) && item.children.length > 0) {
+                    const childMatch = searchTree(item.children);
+                    if (childMatch) return childMatch;
+                }
+            }
+            return null;
+        };
+        return searchTree(enumData);
     }
 
     if (typeof enumData === 'object') {

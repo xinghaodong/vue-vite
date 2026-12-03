@@ -19,9 +19,15 @@
 </template>
 
 <script setup>
-import { ref, reactive, watch, computed, shallowRef, provide } from 'vue';
+import { ref, reactive, watch, computed, shallowRef, provide, onMounted } from 'vue';
 import { oGet } from '@/utils/request';
 import { getDictDataByType } from '@/api/dict';
+import {
+    extractArrayFromResponse,
+    normalizeRemoteTreeOptions,
+    findOptionPathByValue,
+} from '@/utils/optionNormalizer';
+import { ruleValidatorsMap, loadRulePresets } from '@/utils/rulePresets';
 import FormItemRenderer from './FormItemRenderer.vue';
 import { formulaHelpers } from '../utils/formula.js';
 import { traverseWidgets } from '../widgets/index.js';
@@ -141,33 +147,14 @@ const subformWidgets = computed(() => {
     return list;
 });
 
-// 常用格式预设校验器字典
-const presetValidators = {
-    number: {
-        pattern: /^[0-9]+$/,
-        message: '必须为纯数字',
-    },
-    positiveInteger: {
-        pattern: /^[1-9]\d*$/,
-        message: '必须为大于0的正整数',
-    },
-    phone: {
-        pattern: /^1[3-9]\d{9}$/,
-        message: '请输入有效的11位手机号码',
-    },
-    email: {
-        pattern: /^[\w.-]+@[\w.-]+\.\w+$/,
-        message: '请输入有效的电子邮箱地址',
-    },
-    idCard: {
-        pattern: /(^\d{15}$)|(^\d{18}$)|(^\d{17}(\d|X|x)$)/,
-        message: '请输入有效的身份证号码',
-    },
-};
+onMounted(() => {
+    loadRulePresets();
+});
 
 // 动态构建顶层主表单校验规则 (仅约束顶层表单字段，不污染子表单行数据)
 const formRules = computed(() => {
     const rules = {};
+    const validators = ruleValidatorsMap.value;
     topLevelFormFields.value.forEach(item => {
         const itemRules = [];
 
@@ -182,10 +169,10 @@ const formRules = computed(() => {
 
         // 2. 格式校验 (ruleType)
         const ruleType = item.props?.ruleType;
-        if (ruleType && ruleType !== 'none' && presetValidators[ruleType]) {
+        if (ruleType && ruleType !== 'none' && validators[ruleType]) {
             itemRules.push({
-                pattern: presetValidators[ruleType].pattern,
-                message: item.props.label ? `${item.props.label}${presetValidators[ruleType].message}` : presetValidators[ruleType].message,
+                pattern: validators[ruleType].pattern,
+                message: item.props.label ? `${item.props.label}${validators[ruleType].message}` : validators[ruleType].message,
                 trigger: ['blur', 'change'],
             });
         }
@@ -274,47 +261,49 @@ const loadFieldOptions = async field => {
         return;
     }
 
-    if (!field.props?.apiUrl) return;
+    const targetApiUrl = field.props?.apiUrl || (field.props?.defaultCurrentOrg ? '/orgManagement' : '');
+    if (!targetApiUrl) return;
 
     loadingMap[field.id] = true;
     try {
-        const res = await oGet(field.props.apiUrl);
-        let data = [];
-        if (Array.isArray(res)) {
-            data = res;
-        } else if (res.data && Array.isArray(res.data)) {
-            data = res.data;
-        } else if (res.list && Array.isArray(res.list)) {
-            data = res.list;
-        } else if (res.data) {
-            data.push(res.data);
-        }
-
-        // 支持扁平数组与树形层级数据的通用递归规范化
-        const formatTreeNodes = list => {
-            if (!Array.isArray(list)) return [];
-            return list.map(d => {
-                const node = {
-                    label: d.label || d.name || d.title || String(d),
-                    value: d.value ?? d.id ?? d.code ?? d,
-                };
-                if (d.children && Array.isArray(d.children)) {
-                    node.children = formatTreeNodes(d.children);
-                }
-                return node;
-            });
-        };
-
-        const formatted = formatTreeNodes(data);
+        const res = await oGet(targetApiUrl);
+        const data = extractArrayFromResponse(res);
+        const formatted = normalizeRemoteTreeOptions(data);
         optionsMap[field.id] = formatted;
 
-        // 若仅有 1 项且当前无值时默认选中
-        if (formatted.length === 1 && innerData.value[field.id] === undefined) {
+        const curVal = innerData.value[field.id];
+        const isEmptyVal =
+            curVal === undefined ||
+            curVal === null ||
+            curVal === '' ||
+            (Array.isArray(curVal) && curVal.length === 0);
+
+        // 若开启了“默认当前部门”且当前无值（新建填单态），自动从当前登录人填充所属组织 ID
+        if (field.props?.defaultCurrentOrg && isEmptyVal && !props.noApproval) {
+            try {
+                const userRes = await oGet('/internalusers/getUserInfo');
+                const currentUser = userRes?.data || userRes;
+                const userOrgId = currentUser?.organid;
+                if (userOrgId !== undefined && userOrgId !== null && userOrgId !== '') {
+                    const emitPath = field.props?.props?.emitPath !== false;
+                    if (emitPath) {
+                        const matchedPath = findOptionPathByValue(formatted, userOrgId);
+                        innerData.value[field.id] = matchedPath || [userOrgId];
+                    } else {
+                        innerData.value[field.id] = userOrgId;
+                    }
+                    emit('update:modelValue', { ...innerData.value });
+                }
+            } catch (orgErr) {
+                console.error('自动拉取当前登录人所属部门失败:', orgErr);
+            }
+        } else if (formatted.length === 1 && innerData.value[field.id] === undefined) {
+            // 若仅有 1 项且当前无值时默认选中
             innerData.value[field.id] = formatted[0].value;
             emit('update:modelValue', { ...innerData.value });
         }
     } catch (err) {
-        console.error(`加载数据源失败 [${field.props.apiUrl}]:`, err);
+        console.error(`加载数据源失败 [${targetApiUrl}]:`, err);
         optionsMap[field.id] = [];
     } finally {
         loadingMap[field.id] = false;
@@ -335,7 +324,7 @@ watch(
                 field.props?.apiUrl?.includes('/internalusers/getUserInfo')
             );
 
-            if (field.props?.dictCode || field.props?.apiUrl || isCurrentUserTarget) {
+            if (field.props?.dictCode || field.props?.apiUrl || isCurrentUserTarget || field.props?.defaultCurrentOrg) {
                 loadFieldOptions(field);
             }
         });

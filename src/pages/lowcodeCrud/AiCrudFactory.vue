@@ -291,6 +291,21 @@
                                         </el-select>
                                         <el-tag size="small" type="info" effect="plain">{{ field.dataType }}</el-tag>
                                         <el-select
+                                            v-if="field.widgetType === 'input'"
+                                            v-model="field.ruleType"
+                                            size="small"
+                                            clearable
+                                            placeholder="格式校验"
+                                            style="width: 145px"
+                                        >
+                                            <el-option
+                                                v-for="rule in rulePresetsRef"
+                                                :key="rule.value"
+                                                :label="rule.label"
+                                                :value="rule.value"
+                                            />
+                                        </el-select>
+                                        <el-select
                                             v-if="['select', 'radio', 'checkbox', 'cascader'].includes(field.widgetType)"
                                             v-model="field.dictCode"
                                             size="small"
@@ -309,6 +324,9 @@
                                         </el-select>
                                         <el-tag v-if="field.defaultCurrentUser" size="small" type="success" effect="plain">
                                             默认当前人
+                                        </el-tag>
+                                        <el-tag v-else-if="field.defaultCurrentOrg" size="small" type="success" effect="plain">
+                                            默认当前部门
                                         </el-tag>
                                         <el-tag v-else-if="field.dictCode" size="small" type="success" effect="plain">
                                             字典: {{ field.dictCode }}
@@ -479,6 +497,7 @@ import {
 import DynamicForm from '@/pages/formDesign/components/DynamicForm.vue';
 import MenuFormDialog from '@/pages/systemSetting/components/MenuFormDialog.vue';
 import { listAllDictTypes, batchGetDictDataByTypes } from '@/api/dict';
+import { rulePresetsRef, loadRulePresets } from '@/utils/rulePresets';
 import {
     streamGenerateCrudSchema,
     generateCrudSchema,
@@ -673,6 +692,7 @@ const handleDictCodeChange = async field => {
 watch(copilotVisible, visible => {
     if (visible) {
         loadDictTypeOptions();
+        loadRulePresets();
         syncPreviewDictOptions();
     }
 });
@@ -1052,6 +1072,9 @@ const handleWidgetTypeChange = field => {
     if (!field) return;
     const wType = field.widgetType;
     field.dataType = WIDGET_DATA_TYPE_MAP[wType] || 'string';
+    if (wType !== 'input') {
+        field.ruleType = undefined;
+    }
 
     const label = field.label || field.key || '';
     const isSelectLike = ['select', 'radio', 'checkbox', 'cascader', 'date-picker'].includes(wType);

@@ -117,10 +117,26 @@ function getDefaultColumnWidth(field, widgetType) {
     return 140;
 }
 
+export function isOrgCascaderField(field) {
+    return Boolean(field?.defaultCurrentOrg || String(field?.apiUrl || '').includes('/orgManagement'));
+}
+
+function cloneOptionTree(options = []) {
+    if (!Array.isArray(options)) return [];
+    return options.map(opt => {
+        const clean = { label: opt.label, value: opt.value };
+        if (Array.isArray(opt.children) && opt.children.length > 0) {
+            clean.children = cloneOptionTree(opt.children);
+        }
+        return clean;
+    });
+}
+
 function buildSearchConfig(field, widgetType, enumOptions, order) {
     if (!field?.searchable) return undefined;
 
     if (widgetType === 'cascader') {
+        const isOrg = isOrgCascaderField(field);
         return {
             el: 'cascader',
             order,
@@ -131,7 +147,7 @@ function buildSearchConfig(field, widgetType, enumOptions, order) {
                 filterable: true,
                 props: {
                     checkStrictly: true,
-                    emitPath: true,
+                    emitPath: !isOrg,
                 },
             },
         };
@@ -334,6 +350,19 @@ function compileFieldToWidget(field) {
         safeProps.defaultCurrentUser = Boolean(field.defaultCurrentUser);
     }
 
+    if (field.defaultCurrentOrg !== undefined) {
+        safeProps.defaultCurrentOrg = Boolean(field.defaultCurrentOrg);
+    }
+
+    if (widgetType === 'cascader' && isOrgCascaderField(field)) {
+        safeProps.apiUrl = safeProps.apiUrl || '/orgManagement';
+        safeProps.props = {
+            ...(safeProps.props || {}),
+            checkStrictly: true,
+            emitPath: false,
+        };
+    }
+
     if (widgetType === 'date-picker') {
         const isDateTime = field.dataType === 'datetime';
         safeProps.type = isDateTime ? 'datetime' : 'date';
@@ -343,6 +372,7 @@ function compileFieldToWidget(field) {
 
     if (widgetType === 'input') {
         safeProps.maxlength = field.maxlength || 200;
+        safeProps.ruleType = field.ruleType || 'none';
     }
 
     return {
@@ -527,8 +557,14 @@ export function buildInitialFormData(fieldsIr = []) {
             return;
         }
 
-        if (widgetType === 'checkbox' || widgetType === 'cascader' || widgetType === 'upload') {
+        if (
+            widgetType === 'checkbox' ||
+            widgetType === 'upload' ||
+            (widgetType === 'cascader' && !isOrgCascaderField(field))
+        ) {
             data[field.key] = [];
+        } else if (widgetType === 'cascader') {
+            data[field.key] = null;
         } else if (widgetType === 'switch') {
             data[field.key] = false;
         } else if (widgetType === 'slider') {
@@ -556,10 +592,7 @@ function hydrateFormSchemaWithRemoteOptions(nodes = [], remoteOptionsMap = {}) {
         };
 
         if (cloned.id && Array.isArray(remoteOptionsMap[cloned.id]) && remoteOptionsMap[cloned.id].length > 0) {
-            cloned.props.options = remoteOptionsMap[cloned.id].map(opt => ({
-                label: opt.label,
-                value: opt.value,
-            }));
+            cloned.props.options = cloneOptionTree(remoteOptionsMap[cloned.id]);
         }
 
         if (cloned.slots && typeof cloned.slots === 'object') {
@@ -652,8 +685,13 @@ export function generateSampleRows(fieldsIr = [], count = 3) {
             const widgetType = resolveWidgetType(field);
             const opts = normalizeFieldOptions(field);
             if (widgetType === 'cascader') {
-                const picked = opts[i % Math.max(1, opts.length)];
-                row[field.key] = picked ? pickFirstLeafPath([picked]) : [];
+                if (isOrgCascaderField(field)) {
+                    const picked = opts[i % Math.max(1, opts.length)];
+                    row[field.key] = picked ? picked.value : null;
+                } else {
+                    const picked = opts[i % Math.max(1, opts.length)];
+                    row[field.key] = picked ? pickFirstLeafPath([picked]) : [];
+                }
             } else if (opts.length > 0) {
                 const pick = opts[i % opts.length];
                 row[field.key] = widgetType === 'checkbox' ? [pick.value] : pick.value;

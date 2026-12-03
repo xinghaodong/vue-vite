@@ -117,6 +117,9 @@ const filteredProps = computed(() => {
     delete raw.required;
     delete raw.options;
     delete raw.apiUrl;
+    delete raw.defaultCurrentUser;
+    delete raw.defaultCurrentOrg;
+    delete raw.ruleType;
     delete raw.isComputed;
     delete raw.dependencies;
     delete raw.computedExpression;

@@ -25,14 +25,16 @@
                 </div>
 
                 <!-- 快捷预设模版导入 -->
-                <div class="preset-buttons">
-                    <span class="preset-label">快捷预设:</span>
-                    <el-button size="small" text bg type="primary" @click="loadPreset('region')">
-                        省市区
-                    </el-button>
-                    <el-button size="small" text bg type="success" @click="loadPreset('org')">
-                        部门组织
-                    </el-button>
+                <div class="preset-section">
+                    <div class="preset-label">快捷预设</div>
+                    <div class="preset-buttons">
+                        <el-button size="small" text bg type="primary" @click="loadPreset('region')">
+                            省市区
+                        </el-button>
+                        <el-button size="small" text bg type="success" @click="bindLiveOrganizationTree">
+                            实时组织架构
+                        </el-button>
+                    </div>
                 </div>
             </div>
         </el-form-item>
@@ -41,11 +43,19 @@
         <el-form-item label="动态数据源">
             <el-input 
                 v-model="propsData.apiUrl" 
-                placeholder="例如: /api/enums/regionTree" 
+                placeholder="例如: /orgManagement 或 /api/enums/regionTree" 
                 clearable
             />
             <div class="field-hint">
-                说明：留空则使用上述静态选项；配置 API 地址后，渲染器在打开时将自动请求该接口填充层级树。
+                说明：留空则使用上述静态选项；配置 API 地址后，渲染器在打开时将自动请求该接口填充层级树（已兼容 /orgManagement 实时组织树）。
+            </div>
+        </el-form-item>
+
+        <!-- 2.1 自动回填当前登录人所属部门 -->
+        <el-form-item label="默认当前部门">
+            <el-switch v-model="propsData.defaultCurrentOrg" @change="handleDefaultCurrentOrgChange" />
+            <div class="field-hint">
+                说明：开启后，新建填单时自动带入登录人所属部门；查看或审批时自动按 /orgManagement 反查部门名称。
             </div>
         </el-form-item>
 
@@ -249,10 +259,31 @@ const presets = {
     ],
 };
 
-// 一键载入预设
+// 一键载入静态预设（省市区）
 const loadPreset = key => {
+    props.propsData.apiUrl = '';
+    props.propsData.defaultCurrentOrg = false;
     props.propsData.options = JSON.parse(JSON.stringify(presets[key] || []));
-    ElMessage.success(`已载入${key === 'region' ? '省市区' : '部门组织'}层级数据`);
+    ElMessage.success('已载入省市区层级数据');
+};
+
+// 一键绑定实时系统组织架构树 (/orgManagement)
+const bindLiveOrganizationTree = () => {
+    props.propsData.apiUrl = '/orgManagement';
+    safeCascaderProps.value.checkStrictly = true;
+    safeCascaderProps.value.emitPath = false;
+    ElMessage.success('已绑定实时组织架构（任意一级可选，单值存储组织 ID）');
+};
+
+// 开启“默认当前部门”时，若尚未绑定数据源，自动配置 /orgManagement 与单值组织规则
+const handleDefaultCurrentOrgChange = enabled => {
+    if (enabled) {
+        if (!props.propsData.apiUrl) {
+            props.propsData.apiUrl = '/orgManagement';
+        }
+        safeCascaderProps.value.checkStrictly = true;
+        safeCascaderProps.value.emitPath = false;
+    }
 };
 
 // JSON 弹窗相关
@@ -304,28 +335,46 @@ const saveJsonTree = () => {
  * ======================================================================== */
 .tree-options-box {
     width: 100%;
+    box-sizing: border-box;
     background: var(--el-fill-color-light);
     border: 1px solid var(--el-border-color-lighter);
     border-radius: 6px;
     padding: 8px 10px;
+    overflow: hidden;
     transition: background-color 0.3s ease, border-color 0.3s ease;
 }
 .tree-summary {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
+    gap: 4px 8px;
     font-size: 13px;
+    line-height: 1.4;
     color: var(--el-text-color-regular);
-    margin-bottom: 6px;
+    margin-bottom: 8px;
+}
+.tree-summary > span {
+    white-space: nowrap;
+}
+.preset-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+.preset-label {
+    font-size: 12px;
+    line-height: 1.3;
+    color: var(--el-text-color-secondary);
 }
 .preset-buttons {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
 }
-.preset-label {
-    color: var(--el-text-color-secondary);
+.preset-buttons :deep(.el-button) {
+    margin-left: 0 !important;
 }
 .sub-divider {
     font-size: 12px;

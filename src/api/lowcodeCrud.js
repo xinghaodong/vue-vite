@@ -234,3 +234,10 @@ export function startCrudRecordApproval(params) {
 export function convertFormDesignToCrudPage(params) {
     return oPost('/lowcode-crud/convertFromFormDesign', params);
 }
+
+/**
+ * 获取低代码统一内置格式校验规则预设
+ */
+export function getRulePresets() {
+    return oGet('/lowcode-crud/rule-presets');
+}

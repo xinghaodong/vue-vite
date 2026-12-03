@@ -120,10 +120,47 @@ export function registerCustomNodes(lf) {
 
             const assignees = properties?.assignees || [];
             const mode = properties?.approvalMode || 'or';
+            const assigneeType = properties?.assigneeType || 'user';
             const children = [rectShape];
 
-            // 若配置了多位审批人，在右上角渲染 [会签] / [或签] 胶囊徽章
-            if (Array.isArray(assignees) && assignees.length > 1) {
+            if (assigneeType !== 'user') {
+                // 动态组织/角色/表单字段审批徽章
+                const rawLabel = String(properties?.assigneeLabel || '动态审批');
+                const suffix = mode === 'and' && ['role', 'form_field'].includes(assigneeType) ? '·会签' : '';
+                const shortLabel = rawLabel.length > 7 ? rawLabel.slice(0, 6) + '..' : rawLabel;
+                const displayText = `${shortLabel}${suffix}`;
+                const badgeWidth = Math.min(116, Math.max(58, displayText.length * 11 + 14));
+                const badgeHeight = 16;
+                const badgeX = x + width / 2 - badgeWidth - 6;
+                const badgeY = y - height / 2 + 5;
+
+                const badgeBg = h('rect', {
+                    x: badgeX,
+                    y: badgeY,
+                    width: badgeWidth,
+                    height: badgeHeight,
+                    rx: 8,
+                    ry: 8,
+                    fill: dark ? '#164e63' : '#ECFEFF',
+                    stroke: dark ? '#22d3ee' : '#0891B2',
+                    strokeWidth: 1,
+                });
+
+                const badgeText = h(
+                    'text',
+                    {
+                        x: badgeX + badgeWidth / 2,
+                        y: badgeY + 12,
+                        textAnchor: 'middle',
+                        fill: dark ? '#a5f3fc' : '#0E7490',
+                        fontSize: 10,
+                        fontWeight: '600',
+                    },
+                    displayText,
+                );
+
+                children.push(badgeBg, badgeText);
+            } else if (Array.isArray(assignees) && assignees.length > 1) {
                 const isAnd = mode === 'and';
                 const badgeWidth = 68;
                 const badgeHeight = 16;
@@ -278,7 +315,44 @@ export function registerCustomNodes(lf) {
                 roleName,
             );
 
-            return h('g', {}, [rectShape, badgeBg, badgeText, roleText]);
+            const children = [rectShape, badgeBg, badgeText, roleText];
+            const hitlLabel = properties?.specialAssigneeLabel || properties?.specialApproverName;
+            if (hitlLabel) {
+                const rawHitl = String(hitlLabel);
+                const shortHitl = rawHitl.length > 8 ? rawHitl.slice(0, 7) + '..' : rawHitl;
+                const displayHitl = `特批:${shortHitl}`;
+                const hWidth = Math.min(126, Math.max(66, displayHitl.length * 10 + 14));
+                const hHeight = 16;
+                const hX = x + width / 2 - hWidth - 6;
+                const hY = y + height / 2 - hHeight - 4;
+                children.push(
+                    h('rect', {
+                        x: hX,
+                        y: hY,
+                        width: hWidth,
+                        height: hHeight,
+                        rx: 8,
+                        ry: 8,
+                        fill: dark ? '#3b2f13' : '#FFFBEB',
+                        stroke: dark ? '#f59e0b' : '#D97706',
+                        strokeWidth: 1,
+                    }),
+                    h(
+                        'text',
+                        {
+                            x: hX + hWidth / 2,
+                            y: hY + 12,
+                            textAnchor: 'middle',
+                            fill: dark ? '#fde68a' : '#B45309',
+                            fontSize: 10,
+                            fontWeight: '600',
+                        },
+                        displayHitl,
+                    ),
+                );
+            }
+
+            return h('g', {}, children);
         }
     }
     lf.register({

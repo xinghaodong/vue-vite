@@ -223,6 +223,7 @@ import { Plus, Delete, Edit, View, MagicStick, Promotion, Connection, Loading } 
 import DynamicForm from '@/pages/formDesign/components/DynamicForm.vue';
 import ApprovalDrawer from '@/pages/workbench/components/ApprovalDrawer.vue';
 import { oGet } from '@/utils/request';
+import { extractArrayFromResponse, normalizeRemoteTreeOptions } from '@/utils/optionNormalizer';
 import { batchGetDictDataByTypes } from '@/api/dict';
 import { getWorkflowsByFormId, getApprovalHistory } from '@/api/workflow';
 import {
@@ -347,15 +348,6 @@ const extractFormPayload = (source = {}) => {
     return payload;
 };
 
-const extractArrayFromResponse = res => {
-    if (Array.isArray(res)) return res;
-    if (Array.isArray(res?.data)) return res.data;
-    if (Array.isArray(res?.list)) return res.list;
-    if (Array.isArray(res?.data?.list)) return res.data.list;
-    if (Array.isArray(res?.data?.data)) return res.data.data;
-    return [];
-};
-
 const preloadRemoteFieldOptions = async fieldsIr => {
     if (!Array.isArray(fieldsIr) || fieldsIr.length === 0) return {};
 
@@ -383,9 +375,9 @@ const preloadRemoteFieldOptions = async fieldsIr => {
         }
     }
 
-    // 2. 预加载默认当前人及自定义动态 apiUrl 字段
+    // 2. 预加载默认当前人、默认当前部门及自定义动态 apiUrl 字段
     const targetFields = fieldsIr.filter(
-        f => f?.key && !f.dictCode && (f.defaultCurrentUser || Boolean(f.apiUrl))
+        f => f?.key && !f.dictCode && (f.defaultCurrentUser || f.defaultCurrentOrg || Boolean(f.apiUrl))
     );
     if (targetFields.length === 0) return nextMap;
 
@@ -397,8 +389,15 @@ const preloadRemoteFieldOptions = async fieldsIr => {
                 Boolean(field.defaultCurrentUser) ||
                 field.apiUrl?.includes('/internalusers/getUserInfo') ||
                 field.apiUrl?.includes('/internalusers/findAll');
+            const isOrgEndpoint =
+                !isUserEndpoint &&
+                (Boolean(field.defaultCurrentOrg) || field.apiUrl?.includes('/orgManagement'));
 
-            const targetUrl = isUserEndpoint ? '/internalusers/findAll' : field.apiUrl;
+            const targetUrl = isUserEndpoint
+                ? '/internalusers/findAll'
+                : isOrgEndpoint && !field.apiUrl
+                  ? '/orgManagement'
+                  : field.apiUrl;
             if (!targetUrl) return;
 
             if (!urlPromiseCache.has(targetUrl)) {
@@ -414,20 +413,7 @@ const preloadRemoteFieldOptions = async fieldsIr => {
             }
 
             const rawList = await urlPromiseCache.get(targetUrl);
-            nextMap[field.key] = rawList.map(d => {
-                if (isUserEndpoint) {
-                    const idVal = d?.id ?? d?.value ?? d?.code ?? d;
-                    return {
-                        label: d?.name || d?.realName || d?.username || d?.label || String(idVal),
-                        value: idVal,
-                    };
-                }
-                const val = d?.value ?? d?.id ?? d?.code ?? d;
-                return {
-                    label: d?.label || d?.name || d?.title || String(val),
-                    value: val,
-                };
-            });
+            nextMap[field.key] = normalizeRemoteTreeOptions(rawList, { isUserEndpoint });
         })
     );
 

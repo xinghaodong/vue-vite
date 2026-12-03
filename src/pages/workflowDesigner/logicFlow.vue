@@ -90,31 +90,16 @@
                             <el-input placeholder="请输入节点名称" v-model="currentNodeConfig.text.value" />
                         </el-form-item>
 
-                        <!-- 1. 审批节点 (rect) -->
+                        <!-- 1. 审批节点 (rect)：支持指定成员、部门负责人、按角色、表单字段 -->
                         <template v-if="currentNode?.type === 'rect'">
-                            <el-form-item label="审批人">
-                                <el-select
-                                    v-model="currentNodeConfig.properties.assignees"
-                                    multiple
-                                    collapse-tags
-                                    collapse-tags-tooltip
-                                    placeholder="请选择审批人 (支持多选)"
-                                    style="width: 100%"
-                                >
-                                    <el-option v-for="item in options" :key="item.id" :label="item.name" :value="item.id" />
-                                </el-select>
-                            </el-form-item>
-
-                            <!-- 多人审批模式选择 (当选择 2 人及以上时展示) -->
-                            <el-form-item label="多人审批方式" v-if="currentNodeConfig.properties.assignees?.length > 1">
-                                <el-radio-group v-model="currentNodeConfig.properties.approvalMode">
-                                    <el-radio value="or">或签 / 抢办（任意 1 人同意即可）</el-radio>
-                                    <el-radio value="and">会签（所有审批人必须全部同意）</el-radio>
-                                </el-radio-group>
-                                <div class="default-branch-tip" style="margin-top: 8px">
-                                    {{ currentNodeConfig.properties.approvalMode === 'and' ? '💡 会签模式：当前节点将同时发给选中的所有审批人，所有人全部点击同意后流程才推进。' : '💡 或签/抢办：当前节点同时通知选中的所有人，任意一人抢先审批通过，流程即刻流向下一节点。' }}
-                                </div>
-                            </el-form-item>
+                            <ApproverRuleConfig
+                                v-model="rectRuleConfig"
+                                :is-hitl="false"
+                                :users="options"
+                                :org-tree="orgTree"
+                                :roles="roleList"
+                                :form-fields="currentFormFields"
+                            />
                         </template>
 
                         <!-- 2. AI 智能体节点 (ai-agent) -->
@@ -153,19 +138,14 @@
                             <el-form-item label="合规通过分">
                                 <el-input-number v-model="currentNodeConfig.properties.riskThreshold" :min="1" :max="100" />
                             </el-form-item>
-                            <el-form-item label="人机协同特批人 (HITL)" required>
-                                <el-select
-                                    v-model="currentNodeConfig.properties.specialApproverId"
-                                    placeholder="必选：请指定特批复核人 (遇存疑/异常时挂起)"
-                                    clearable
-                                    style="width: 100%"
-                                >
-                                    <el-option v-for="item in options" :key="item.id" :label="item.name" :value="item.id" />
-                                </el-select>
-                                <span style="font-size: 12px; color: #e6a23c; margin-top: 4px; display: inline-block; line-height: 1.4">
-                                    必填项：当 AI 智能体检测到高危、存疑或需特批放行时（如发票超期、预算异常、合规疑点等），流程将自动挂起转交此人特批复核
-                                </span>
-                            </el-form-item>
+                            <ApproverRuleConfig
+                                v-model="hitlRuleConfig"
+                                :is-hitl="true"
+                                :users="options"
+                                :org-tree="orgTree"
+                                :roles="roleList"
+                                :form-fields="currentFormFields"
+                            />
                         </template>
 
                         <!-- 3. 🌟 条件网关 (diamond) 核心排他多分支卡片列表 -->
@@ -268,7 +248,15 @@ import {
 } from '@/api/workflow';
 import { getFormDesignDetail, getAllFormDesigns } from '@/api/formDesign';
 import { getAllUsers } from '@/api/user';
+import { getOrganizationList } from '@/api/organization';
+import { getRoleList } from '@/api/role';
 import { useTabs } from '@/composables/useTabs';
+import ApproverRuleConfig from './components/ApproverRuleConfig.vue';
+import {
+    extractApproverRule,
+    validateApproverRule,
+    buildPropertiesFromApproverRule,
+} from './components/approverRuleHelper';
 const { isDark } = useTheme();
 const { closeCurrentAndGo } = useTabs();
 
@@ -292,6 +280,10 @@ const rules = reactive({
 });
 const ruleForm = ref({ name: '', formId: '', edgeType: 'bezier', status: 0, description: '' });
 const options = ref([]);
+const orgTree = ref([]);
+const roleList = ref([]);
+const rectRuleConfig = ref(extractApproverRule({}, false));
+const hitlRuleConfig = ref(extractApproverRule({}, true));
 
 const route = useRoute();
 const idkey = route.query.idkey || props.workflowId;
@@ -353,6 +345,12 @@ const extractFieldsFromSchema = schema => {
                     id: item.id,
                     label: item.props?.label || item.label || item.id,
                     type: item.type,
+                    isOrgField: Boolean(
+                        item.props?.defaultCurrentOrg || String(item.props?.apiUrl || '').includes('/orgManagement'),
+                    ),
+                    isUserField: Boolean(
+                        item.props?.defaultCurrentUser || String(item.props?.apiUrl || '').includes('/internalusers'),
+                    ),
                 });
             }
             // 🌟 统一插槽协议 slots 深度穿透递归 (提取卡片内、标签页内、栅格内等任意容器内的真实业务字段)
@@ -611,6 +609,11 @@ const initLogicFlow = () => {
                 amountField: data.properties?.amountField || '',
             },
         };
+        if (data.type === 'rect') {
+            rectRuleConfig.value = extractApproverRule(data.properties || {}, false);
+        } else if (data.type === 'ai-agent') {
+            hitlRuleConfig.value = extractApproverRule(data.properties || {}, true);
+        }
         // 若点击的是条件网关，加载所有出边供集中配置
         if (data.type === 'diamond') {
             loadDiamondOutgoingEdges(data.id);
@@ -689,34 +692,42 @@ const applyConfig = () => {
             return false;
         }
 
-        // 🌟 强校验：若为人工审批节点，审批人必选
+        const dicts = {
+            users: options.value,
+            orgTree: orgTree.value,
+            roles: roleList.value,
+            formFields: currentFormFields.value,
+        };
+        const nodeTitle = currentNodeConfig.value.text?.value || currentNode.value?.text?.value || '当前节点';
+
+        // 🌟 强校验：人工审批节点（支持指定成员/部门负责人/按角色/表单字段）
         if (currentNode.value.type === 'rect') {
-            const assignees = currentNodeConfig.value.properties.assignees || [];
-            if (!Array.isArray(assignees) || assignees.length === 0) {
-                ElMessage.warning('请至少选择一位审批人');
+            const errMsg = validateApproverRule(rectRuleConfig.value, nodeTitle, false, dicts);
+            if (errMsg) {
+                ElMessage.warning(errMsg);
                 return false;
             }
-            // 批量匹配姓名
-            const selectedItems = options.value.filter(opt => assignees.includes(opt.id));
-            const names = selectedItems.map(item => item.name);
-            currentNodeConfig.value.properties.assigneeNames = names;
-            currentNodeConfig.value.properties.assigneeName = names.join(', ');
-            currentNodeConfig.value.properties.assignee = assignees[0]; // 兼容单人老字段
-            if (!currentNodeConfig.value.properties.approvalMode) {
-                currentNodeConfig.value.properties.approvalMode = 'or';
-            }
+            Object.assign(
+                currentNodeConfig.value.properties,
+                buildPropertiesFromApproverRule(rectRuleConfig.value, false, dicts),
+            );
         }
 
-        // 🌟 强校验：若为 AI 智能审查节点，特批人必选
+        // 🌟 强校验：AI 智能审查节点（HITL 特批人同样支持指定成员/部门负责人/角色/表单字段）
         if (currentNode.value.type === 'ai-agent') {
-            if (!currentNodeConfig.value.properties.specialApproverId) {
-                ElMessage.warning('人机协同特批人 (HITL) 为必选项，请选择特批复核人员');
+            const errMsg = validateApproverRule(hitlRuleConfig.value, nodeTitle, true, dicts);
+            if (errMsg) {
+                ElMessage.warning(errMsg);
                 return false;
             }
             if (!currentNodeConfig.value.properties.amountField) {
                 ElMessage.warning('报销金额字段为必选项，请选择对应表单中的金额字段');
                 return false;
             }
+            Object.assign(
+                currentNodeConfig.value.properties,
+                buildPropertiesFromApproverRule(hitlRuleConfig.value, true, dicts),
+            );
         }
         const nodeId = currentNode.value.id;
         lf.setProperties(nodeId, {
@@ -867,22 +878,24 @@ const saveWorkflow = async () => {
         }
     }
 
-    // 3. 🌟 节点人员必选强校验 (人工审批节点 assignee & AI智能体节点 specialApproverId)
+    // 3. 🌟 节点人员必选强校验（统一校验 rect 审批节点 & ai-agent HITL 特批人，兼容动态规则）
+    const dicts = {
+        users: options.value,
+        orgTree: orgTree.value,
+        roles: roleList.value,
+        formFields: currentFormFields.value,
+    };
     for (const node of nodes) {
-        const nodeName = node.text?.value || node.id;
-        if (node.type === 'rect') {
-            const hasAssignee = node.properties?.assignee || (Array.isArray(node.properties?.assignees) && node.properties.assignees.length > 0);
-            if (!hasAssignee) {
-                ElMessage.warning(`审批节点【${nodeName}】未配置审批人，请点击该节点配置审批人！`);
+        const nodeName = (typeof node.text === 'string' ? node.text : node.text?.value) || node.id;
+        if (node.type === 'rect' || node.type === 'ai-agent') {
+            const isHitl = node.type === 'ai-agent';
+            const rule = extractApproverRule(node.properties || {}, isHitl);
+            const errMsg = validateApproverRule(rule, nodeName, isHitl, dicts);
+            if (errMsg) {
+                ElMessage.warning(errMsg);
                 return;
             }
-        }
-        if (node.type === 'ai-agent') {
-            if (!node.properties?.specialApproverId) {
-                ElMessage.warning(`AI智能审查节点【${nodeName}】必须配置【人机协同特批人 (HITL)】，以防智能体检测异常挂起时无人复核！`);
-                return;
-            }
-            if (!node.properties?.amountField) {
+            if (isHitl && !node.properties?.amountField) {
                 ElMessage.warning(`AI智能审查节点【${nodeName}】必须选择或输入【报销金额字段】，以明确 AI 审查核验的金额来源！`);
                 return;
             }
@@ -963,9 +976,19 @@ const injectNodeStatusIntoGraphData = () => {
 };
 
 const findAll = async () => {
-    const res = await getAllUsers();
-    if (res.code === 200) {
-        options.value = res.data;
+    const [usersRes, orgRes, rolesRes] = await Promise.all([
+        getAllUsers().catch(() => null),
+        getOrganizationList().catch(() => null),
+        getRoleList().catch(() => null),
+    ]);
+    if (usersRes?.code === 200) {
+        options.value = usersRes.data || [];
+    }
+    if (orgRes?.code === 200) {
+        orgTree.value = orgRes.data || [];
+    }
+    if (rolesRes?.code === 200) {
+        roleList.value = rolesRes.data || [];
     }
 };
 

@@ -14,12 +14,12 @@
         <!-- 格式校验类型 (仅单行文本支持) -->
         <el-form-item label="格式校验" v-if="type !== 'textarea'">
             <el-select v-model="propsData.ruleType" placeholder="选择预设校验规则" clearable style="width: 100%">
-                <el-option label="无限制 (任意文本)" value="none" />
-                <el-option label="纯数字 (仅允许 0-9)" value="number" />
-                <el-option label="正整数 (大于0的整数)" value="positiveInteger" />
-                <el-option label="手机号码 (11位大陆号码)" value="phone" />
-                <el-option label="电子邮箱 (Email)" value="email" />
-                <el-option label="身份证号 (18位大陆号码)" value="idCard" />
+                <el-option
+                    v-for="item in rulePresetsRef"
+                    :key="item.value"
+                    :label="item.label"
+                    :value="item.value"
+                />
             </el-select>
             <div class="field-hint">
                 说明：配置后提交时将自动校验格式，若不匹配将弹出友好错误提示。
@@ -50,6 +50,9 @@
 </template>
 
 <script setup>
+import { onMounted } from 'vue';
+import { rulePresetsRef, loadRulePresets } from '@/utils/rulePresets';
+
 /**
  * 接收父级传递的当前被选中组件的 props 引用对象与组件类型
  */
@@ -62,6 +65,10 @@ defineProps({
         type: String,
         default: 'input',
     },
+});
+
+onMounted(() => {
+    loadRulePresets();
 });
 </script>
 
