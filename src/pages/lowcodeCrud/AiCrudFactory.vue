@@ -111,7 +111,7 @@
                             "
                             @click="handlePublishMenu(row)"
                         >
-                            {{ row.menuPublished ? '已发布菜单' : '发布菜单' }}
+                            发布菜单
                         </el-button>
                         <el-button
                             link
@@ -193,6 +193,15 @@
                             <el-option label="布局：平铺" value="flat" />
                             <el-option label="布局：分组卡片" value="card" />
                             <el-option label="布局：标签页" value="tabs" />
+                        </el-select>
+                        <el-select
+                            v-model="draftModule.tableConfig.visibilityMode"
+                            size="small"
+                            style="width: 170px"
+                            placeholder="数据范围模式"
+                        >
+                            <el-option label="数据：遵循角色权限" value="rbac" />
+                            <el-option label="数据：全员只读共享" value="public_readonly" />
                         </el-select>
                         <el-tag :type="isStreaming ? 'warning' : streamedFields.length ? 'success' : 'info'" effect="light">
                             {{ isStreaming ? 'AI 推演中...' : streamedFields.length ? `已编译 ${streamedFields.length} 个字段` : '待生成' }}
@@ -510,7 +519,7 @@ const draftModule = reactive({
     code: '',
     name: '',
     description: '',
-    tableConfig: {},
+    tableConfig: { visibilityMode: 'rbac' },
     uiConfig: { layoutMode: 'flat' },
 });
 
@@ -757,7 +766,7 @@ const resetDraft = () => {
     draftModule.code = '';
     draftModule.name = '';
     draftModule.description = '';
-    draftModule.tableConfig = {};
+    draftModule.tableConfig = { visibilityMode: 'rbac' };
     draftModule.uiConfig = { layoutMode: 'flat' };
 };
 
@@ -801,7 +810,7 @@ const openCopilotEdit = async row => {
     draftModule.code = detailRow.code || '';
     draftModule.name = detailRow.name || '';
     draftModule.description = detailRow.description || '';
-    draftModule.tableConfig = detailRow.tableConfig || {};
+    draftModule.tableConfig = { visibilityMode: 'rbac', ...(detailRow.tableConfig || {}) };
     draftModule.uiConfig = { layoutMode: 'flat', ...(detailRow.uiConfig || {}) };
     previewFormData.value = buildInitialFormData(streamedFields.value);
     copilotVisible.value = true;
@@ -892,7 +901,7 @@ const applyGeneratedSchema = payload => {
     if (payload.code && !editingExistingCode.value) draftModule.code = payload.code;
     if (payload.name) draftModule.name = payload.name;
     if (payload.description !== undefined) draftModule.description = payload.description;
-    if (payload.tableConfig) draftModule.tableConfig = payload.tableConfig;
+    if (payload.tableConfig) draftModule.tableConfig = { visibilityMode: 'rbac', ...payload.tableConfig };
     if (payload.uiConfig) draftModule.uiConfig = { layoutMode: 'flat', ...payload.uiConfig };
     if (Array.isArray(payload.fieldsIr) && payload.fieldsIr.length > 0) {
         streamedFields.value = payload.fieldsIr;

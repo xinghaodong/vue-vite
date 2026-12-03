@@ -101,6 +101,7 @@
                         {{ row.approvalStatus == '3' ? '重提审批' : '发起审批' }}
                     </el-button>
                     <el-button
+                        v-if="row.canOperate !== false"
                         link
                         type="primary"
                         size="small"
@@ -112,6 +113,7 @@
                         编辑
                     </el-button>
                     <el-button
+                        v-if="row.canOperate !== false"
                         link
                         type="danger"
                         size="small"
@@ -580,6 +582,7 @@ const isRecordApprovalLocked = row => {
 };
 
 const canStartApproval = row => {
+    if (row?.canOperate === false) return false;
     if (boundWorkflows.value.length === 0) return false;
     if (String(pageMeta.value?.status ?? '1') === '0') return false;
     return !row?.approvalInstanceId || String(row.approvalStatus) === '3';
@@ -757,8 +760,10 @@ const handleDelete = async row => {
             ElMessage.success('删除成功');
             proTableRef.value?.refresh();
         }
-    } catch {
-        // 用户取消
+    } catch (err) {
+        if (err !== 'cancel' && err !== 'close') {
+            ElMessage.error(err?.message || '删除失败');
+        }
     }
 };
 
@@ -780,8 +785,10 @@ const handleBatchDelete = async ids => {
             proTableRef.value?.clearSelection();
             proTableRef.value?.refresh();
         }
-    } catch {
-        // 用户取消
+    } catch (err) {
+        if (err !== 'cancel' && err !== 'close') {
+            ElMessage.error(err?.message || '批量删除失败');
+        }
     }
 };
 

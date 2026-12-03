@@ -624,6 +624,7 @@ export function compileCrudModule(schemaPayload = {}, options = {}) {
             showSelection: tableConfig.showSelection !== false,
             showIndex: tableConfig.showIndex !== false,
             operationWidth: tableConfig.operationWidth || 160,
+            visibilityMode: tableConfig.visibilityMode === 'public_readonly' ? 'public_readonly' : 'rbac',
         },
     };
 }

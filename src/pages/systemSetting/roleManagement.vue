@@ -18,8 +18,15 @@
 
             <!-- 状态列插槽 -->
             <template #states="{ row }">
-                <el-tag :type="row.states == 1 ? 'success' : 'danger'" disable-transitions>
-                    {{ row.states == 1 ? '正常启用' : '已禁用' }}
+                <el-tag :type="row.states == 1 ? 'success' : row.states == 2 ? 'warning' : 'danger'" disable-transitions>
+                    {{ row.states == 1 ? '正常启用' : row.states == 2 ? '内置超管' : '已禁用' }}
+                </el-tag>
+            </template>
+
+            <!-- 数据权限范围列插槽 -->
+            <template #dataScope="{ row }">
+                <el-tag :type="getDataScopeMeta(row).tagType" effect="light" disable-transitions>
+                    {{ getDataScopeMeta(row).label }}
                 </el-tag>
             </template>
 
@@ -50,6 +57,26 @@
                                 <el-radio :value="1">正常启用</el-radio>
                                 <el-radio :value="0">禁用停用</el-radio>
                             </el-radio-group>
+                        </el-form-item>
+                    </el-col>
+                    <el-col :span="24">
+                        <el-form-item label="数据范围" prop="dataScope">
+                            <el-select
+                                v-model="ruleForm.dataScope"
+                                placeholder="请选择该角色可查看的业务数据范围"
+                                style="width: 100%"
+                                :disabled="ruleForm.states === 2 || ruleForm.name === '超级管理员'"
+                            >
+                                <el-option
+                                    v-for="item in DATA_SCOPE_OPTIONS"
+                                    :key="item.value"
+                                    :label="item.label"
+                                    :value="item.value"
+                                />
+                            </el-select>
+                            <div class="data-scope-tip">
+                                控制该角色在各业务台账与列表中的可见行范围（多角色取最大并集）；修改/删除/发起审批仍默认仅限记录创建人本人或超级管理员。
+                            </div>
                         </el-form-item>
                     </el-col>
                 </el-row>
@@ -108,13 +135,29 @@ import {
     getAllMenus,
 } from '@/api/role';
 
+const DATA_SCOPE_OPTIONS = [
+    { value: '1', label: '全部数据权限', tagType: 'danger' },
+    { value: '2', label: '本部门及以下数据', tagType: 'warning' },
+    { value: '3', label: '仅本部门数据', tagType: 'primary' },
+    { value: '4', label: '仅本人数据（默认）', tagType: 'info' },
+];
+
+const getDataScopeMeta = row => {
+    if (row?.states === 2 || row?.name === '超级管理员') {
+        return DATA_SCOPE_OPTIONS[0];
+    }
+    const matched = DATA_SCOPE_OPTIONS.find(item => item.value === String(row?.dataScope || '4'));
+    return matched || DATA_SCOPE_OPTIONS[3];
+};
+
 const proTableRef = ref(null);
 const dialogVisible = ref(false);
-const formTemplate = { name: '', states: 1 };
+const formTemplate = { name: '', states: 1, dataScope: '4' };
 let ruleForm = reactive({ ...formTemplate });
 
 const columns = [
     { prop: 'name', label: '角色名称', minWidth: 160 },
+    { prop: 'dataScope', label: '数据权限范围', width: 170, align: 'center' },
     { prop: 'states', label: '角色状态', width: 140, align: 'center' },
     { prop: 'operation', label: '操作', width: 180, fixed: 'right', align: 'center' },
 ];
@@ -181,7 +224,14 @@ const submitForm = async formEl => {
 
 const editItem = async id => {
     const data = await detailRoles({ id });
-    Object.assign(ruleForm, data.data);
+    Object.assign(ruleForm, {
+        ...formTemplate,
+        ...(data.data || {}),
+        dataScope:
+            data.data?.states === 2 || data.data?.name === '超级管理员'
+                ? '1'
+                : String(data.data?.dataScope || '4'),
+    });
     dialogVisible.value = true;
 };
 
@@ -199,6 +249,13 @@ onMounted(async () => {
 .role-management-container {
     height: 100%;
     width: 100%;
+}
+
+.data-scope-tip {
+    margin-top: 6px;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--el-text-color-secondary);
 }
 
 .resource-tree-wrap {
