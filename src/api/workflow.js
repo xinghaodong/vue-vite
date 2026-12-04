@@ -15,6 +15,27 @@ export function getMyTodoInstances(params = {}) {
 }
 
 /**
+ * 获取当前用户的已办审批历史列表（支持分页、按标题搜索）
+ */
+export function getMyDoneInstances(params = {}) {
+    return oGet('/logic-flow/getMyDoneInstances', params);
+}
+
+/**
+ * 发起人主动撤回未完结流程
+ */
+export function withdrawWorkflow(params) {
+    return oPost('/logic-flow/withdraw', params);
+}
+
+/**
+ * 发起人一键催办当前审批人
+ */
+export function urgeWorkflow(params) {
+    return oPost('/logic-flow/urge', params);
+}
+
+/**
  * 审批处理（同意/驳回/特批放行）
  */
 export function approveWorkflow(params) {

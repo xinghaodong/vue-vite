@@ -20,11 +20,28 @@
                 <el-tag v-else-if="row.status == 1" type="warning">待审批</el-tag>
                 <el-tag v-else-if="row.status == 2" type="success">通过</el-tag>
                 <el-tag v-else-if="row.status == 3" type="danger">驳回</el-tag>
+                <el-tag v-else-if="row.status == 4" type="info">已撤回</el-tag>
             </template>
 
             <!-- 操作列 -->
             <template #operation="{ row }">
                 <el-button type="primary" link @click="govueFlow(row)">查看流程</el-button>
+                <el-button
+                    v-if="row.status == 1"
+                    type="warning"
+                    link
+                    @click="handleUrge(row)"
+                >
+                    催办
+                </el-button>
+                <el-button
+                    v-if="row.status == 0 || row.status == 1"
+                    type="danger"
+                    link
+                    @click="handleWithdraw(row)"
+                >
+                    撤回
+                </el-button>
             </template>
         </ProTable>
 
@@ -49,13 +66,13 @@
 <script setup>
 import { ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { Loading } from '@element-plus/icons-vue';
 import useUserInfoStore from '@/stores/user.js';
 import { useNotificationStore } from '@/stores/notification.js';
 import ApprovalDrawer from './components/ApprovalDrawer.vue';
-import { getMyInstances, getApprovalHistory } from '@/api/workflow';
-import { getFormDesignDetail } from '@/api/formDesign';
+import { getMyInstances, withdrawWorkflow, urgeWorkflow } from '@/api/workflow';
+import { loadApprovalDrawerPayload } from './workbenchHelper';
 
 const route = useRoute();
 const router = useRouter();
@@ -85,7 +102,7 @@ const columns = [
     { prop: 'status', label: '状态', width: 140, align: 'center' },
     { prop: 'created_at', label: '创建时间', width: 180, align: 'center' },
     { prop: 'updated_at', label: '更新时间', width: 180, align: 'center' },
-    { prop: 'operation', label: '操作', width: 120, fixed: 'right', align: 'center' }
+    { prop: 'operation', label: '操作', width: 200, fixed: 'right', align: 'center' }
 ];
 
 // ProTable 数据请求驱动适配
@@ -106,37 +123,58 @@ const getInitiatedList = async (params = {}) => {
 };
 
 const govueFlow = async (row) => {
+    const payload = await loadApprovalDrawerPayload(row, '审批详情');
+    if (!payload) return;
+    formSchema.value = payload.formSchema;
+    uiConfig.value = payload.uiConfig;
+    formName.value = payload.formName;
+    formData.value = payload.formData;
+    workflowId.value = payload.workflowId;
+    rowId.value = payload.rowId;
+    showCodeDialog.value = true;
+};
+
+// 一键催办当前审批人
+const handleUrge = async (row) => {
     try {
-        const historyRes = await getApprovalHistory({ id: row.id });
-        if (historyRes?.code && historyRes.code !== 200) return;
-        const targetFormId = row.formId || historyRes?.data?.formId;
-        const targetWorkflowId = row.workflowId || historyRes?.data?.workflowId;
-        rowId.value = row.id;
-        workflowId.value = targetWorkflowId || '';
-
-        if (historyRes?.data?.formSchemaSnapshot) {
-            formSchema.value = typeof historyRes.data.formSchemaSnapshot === 'string'
-                ? JSON.parse(historyRes.data.formSchemaSnapshot)
-                : historyRes.data.formSchemaSnapshot;
-            uiConfig.value = historyRes.data.uiConfigSnapshot || {};
-            formName.value = historyRes.data.title || row.title || '审批详情';
-        } else if (targetFormId) {
-            const res = await getFormDesignDetail({ id: targetFormId });
-            if (res?.data) {
-                formSchema.value = res.data.schema ? JSON.parse(res.data.schema) : {};
-                uiConfig.value = res.data.ui_config || {};
-                formName.value = res.data.name || row.title || '审批详情';
-            }
+        const { value } = await ElMessageBox.prompt(
+            `将向《${row.title}》当前审批人发送站内信与实时弹窗提醒（可附言）：`,
+            '流程催办',
+            {
+                confirmButtonText: '发送催办',
+                cancelButtonText: '取消',
+                inputPlaceholder: '例如：该项目急需用款，请优先协助处理',
+            },
+        );
+        const res = await urgeWorkflow({ id: row.id, message: value || '' });
+        if (res?.code === 200) {
+            ElMessage.success(res?.data?.message || '已向当前审批人发送催办提醒');
         }
-
-        formData.value = historyRes?.data?.formData || {};
-        showCodeDialog.value = true;
     } catch (err) {
-        // console.error('获取流程详情失败:', err);
-        const handledMsg = err?.data?.message || err?.response?.data?.message;
-        if (!handledMsg) {
-            // ElMessage.error('加载流程详情失败');
+        if (err === 'cancel' || err === 'close') return;
+    }
+};
+
+// 撤回未完结流程
+const handleWithdraw = async (row) => {
+    try {
+        const { value } = await ElMessageBox.prompt(
+            `确定要撤回《${row.title}》吗？撤回后当前待办将被取消。`,
+            '撤回流程确认',
+            {
+                confirmButtonText: '确认撤回',
+                cancelButtonText: '取消',
+                type: 'warning',
+                inputPlaceholder: '可选填写撤回原因',
+            },
+        );
+        const res = await withdrawWorkflow({ id: row.id, reason: value || '' });
+        if (res?.code === 200) {
+            ElMessage.success('流程已撤回');
+            proTableRef.value?.refresh();
         }
+    } catch (err) {
+        if (err === 'cancel' || err === 'close') return;
     }
 };
 

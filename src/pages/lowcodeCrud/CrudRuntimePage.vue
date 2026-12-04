@@ -71,6 +71,7 @@
                 <el-tag v-else-if="row.approvalStatus == '1'" type="warning" effect="light">待审批</el-tag>
                 <el-tag v-else-if="row.approvalStatus == '2'" type="success" effect="light">审批通过</el-tag>
                 <el-tag v-else-if="row.approvalStatus == '3'" type="danger" effect="light">已驳回</el-tag>
+                <el-tag v-else-if="row.approvalStatus == '4'" type="info" effect="light">已撤回</el-tag>
                 <el-tag v-else type="info" effect="plain">未知状态</el-tag>
             </template>
 
@@ -98,7 +99,7 @@
                         :icon="Promotion"
                         @click="handleRowStartApproval(row)"
                     >
-                        {{ row.approvalStatus == '3' ? '重提审批' : '发起审批' }}
+                        {{ ['3', '4'].includes(String(row.approvalStatus)) ? '重提审批' : '发起审批' }}
                     </el-button>
                     <el-button
                         v-if="row.canOperate !== false"
@@ -571,7 +572,7 @@ const canStartApproval = row => {
     if (row?.canOperate === false) return false;
     if (boundWorkflows.value.length === 0) return false;
     if (String(pageMeta.value?.status ?? '1') === '0') return false;
-    return !row?.approvalInstanceId || String(row.approvalStatus) === '3';
+    return !row?.approvalInstanceId || ['3', '4'].includes(String(row.approvalStatus));
 };
 
 const handleSubmitFromFooter = async withApproval => {

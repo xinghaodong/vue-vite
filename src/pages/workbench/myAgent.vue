@@ -57,8 +57,8 @@ import { ElMessage } from 'element-plus';
 import ApprovalDrawer from './components/ApprovalDrawer.vue';
 import useUserInfoStore from '@/stores/user.js';
 import { useNotificationStore } from '@/stores/notification.js';
-import { getMyTodoInstances, approveWorkflow, getApprovalHistory } from '@/api/workflow';
-import { getFormDesignDetail } from '@/api/formDesign';
+import { getMyTodoInstances, approveWorkflow } from '@/api/workflow';
+import { loadApprovalDrawerPayload } from './workbenchHelper';
 
 const route = useRoute();
 const router = useRouter();
@@ -126,45 +126,23 @@ const handleSubmitApproval = async (objs) => {
 
 // 打开审批详情
 const govueFlow = async (row) => {
-    try {
-        const historyRes = await getApprovalHistory({ id: row.id });
-        if (historyRes?.code && historyRes.code !== 200) return;
-        const targetFormId = row.formId || historyRes?.data?.formId;
-        const targetWorkflowId = row.workflowId || historyRes?.data?.workflowId;
-        rowId.value = row.id;
-        workflowId.value = targetWorkflowId || '';
-
-        if (historyRes?.data?.formSchemaSnapshot) {
-            formSchema.value = typeof historyRes.data.formSchemaSnapshot === 'string'
-                ? JSON.parse(historyRes.data.formSchemaSnapshot)
-                : historyRes.data.formSchemaSnapshot;
-            uiConfig.value = historyRes.data.uiConfigSnapshot || {};
-            formName.value = historyRes.data.title || row.title || '待办审批';
-        } else if (targetFormId) {
-            const res = await getFormDesignDetail({ id: targetFormId });
-            if (res?.data) {
-                formSchema.value = res.data.schema ? JSON.parse(res.data.schema) : {};
-                uiConfig.value = res.data.ui_config || {};
-                formName.value = res.data.name || row.title || '待办审批';
-            }
-        }
-
-        formData.value = historyRes?.data?.formData || {};
-        showCodeDialog.value = true;
-    } catch (err) {
-        console.error('获取待办详情失败:', err);
-        const handledMsg = err?.data?.message || err?.response?.data?.message;
-        if (!handledMsg) {
-            // ElMessage.error('加载待办详情失败');
-        }
-    }
+    const payload = await loadApprovalDrawerPayload(row, '待办审批');
+    if (!payload) return;
+    formSchema.value = payload.formSchema;
+    uiConfig.value = payload.uiConfig;
+    formName.value = payload.formName;
+    formData.value = payload.formData;
+    workflowId.value = payload.workflowId;
+    rowId.value = payload.rowId;
+    showCodeDialog.value = true;
 };
 
-// 收到实时新待办推送时自动静默刷新列表
+// 收到实时新待办或待办撤回通知时自动静默刷新列表
 watch(
     () => notificationStore.lastEventVersion,
     () => {
-        if (notificationStore.lastNotification?.type === 'todo') {
+        const last = notificationStore.lastNotification;
+        if (last?.type === 'todo' || (last?.type === 'info' && last?.bizType === 'workflow')) {
             proTableRef.value?.refresh();
         }
     }

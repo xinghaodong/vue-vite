@@ -492,9 +492,9 @@ const aiAuditStep = computed(() => {
 
 // 🌟 判定流程中是否存在尚未产出结论、正在后台审核中的 AI 智能体节点 (全多智能体串联感知)
 const hasPendingAiAgent = computed(() => {
-    // 0. 全局流程实例已终结 (2: 已通过, 3: 已驳回)，整个流程已结束，绝无后台运行中的 AI 智能体！
+    // 0. 全局流程实例已终结 (2: 已通过, 3: 已驳回, 4: 已撤回)，整个流程已结束，绝无后台运行中的 AI 智能体！
     const globalStatus = status.value !== undefined ? status.value : instance.value?.status;
-    if (globalStatus == 2 || globalStatus == 3) {
+    if (globalStatus == 2 || globalStatus == 3 || globalStatus == 4) {
         return false;
     }
 
@@ -597,6 +597,7 @@ const activeStatus = computed(() => {
     if (status.value == 1) return '待审批';
     if (status.value == 2) return '通过';
     if (status.value == 3) return '驳回';
+    if (status.value == 4) return '已撤回';
     return '流转中';
 });
 
@@ -606,6 +607,7 @@ const activeStatusTag = computed(() => {
     if (status.value == 1) return 'warning';
     if (status.value == 2) return 'success';
     if (status.value == 3) return 'danger';
+    if (status.value == 4) return 'info';
     return 'info';
 });
 
@@ -726,9 +728,9 @@ const stopPolling = () => {
 
 const checkAndStartPolling = () => {
     stopPolling();
-    // 整个流程已被驳回 (3) 或已通过 (2)，流程彻底终结，绝不启动轮询
+    // 整个流程已被驳回 (3)、已通过 (2) 或已撤回 (4)，流程彻底终结，绝不启动轮询
     const globalStatus = status.value !== undefined ? status.value : instance.value?.status;
-    if (globalStatus == 2 || globalStatus == 3) {
+    if (globalStatus == 2 || globalStatus == 3 || globalStatus == 4) {
         return;
     }
     // 只有在真正存在运行中的 AI 智能体时才启动轮询 (每 1.5 秒一次，最多 25 次)
@@ -742,7 +744,7 @@ const checkAndStartPolling = () => {
             }
             await getApprovalHistory(false);
             const currentStatus = status.value !== undefined ? status.value : instance.value?.status;
-            if (!hasPendingAiAgent.value || currentStatus == 2 || currentStatus == 3) {
+            if (!hasPendingAiAgent.value || currentStatus == 2 || currentStatus == 3 || currentStatus == 4) {
                 stopPolling();
             }
         }, 1500);
