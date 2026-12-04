@@ -43,7 +43,7 @@ import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import Logo from './Logo.vue';
 import SidebarItem from './SidebarItem.vue';
-import menuStore from '@/stores/menu.js';
+import menuStore, { getRouteTabKey } from '@/stores/menu.js';
 
 const props = defineProps({
     isCollapse: {
@@ -59,9 +59,9 @@ const props = defineProps({
 const route = useRoute();
 const menuInfoStore = menuStore();
 
-// 当前激活的菜单项 (匹配当前路由完整路径)
+// 当前激活的菜单项 (普通菜单按 path 匹配，避免 ?query 导致侧边栏高亮丢失)
 const activeMenu = computed(() => {
-    return route.fullPath;
+    return getRouteTabKey(route);
 });
 
 // 菜单选择事件，同步更新 Pinia 标签页

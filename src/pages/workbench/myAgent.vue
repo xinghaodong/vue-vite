@@ -34,6 +34,7 @@
         <!-- 审批抽屉 (基于 ProDrawer 标准化封装) -->
         <ApprovalDrawer
             v-if="showCodeDialog"
+            :key="rowId"
             v-model:visible="showCodeDialog"
             :form-name="formName"
             :form-schema="formSchema"
@@ -125,16 +126,13 @@ const handleSubmitApproval = async (objs) => {
 
 // 打开审批详情
 const govueFlow = async (row) => {
-    rowId.value = row.id;
-    workflowId.value = row.workflowId;
-
     try {
         const historyRes = await getApprovalHistory({ id: row.id });
+        if (historyRes?.code && historyRes.code !== 200) return;
         const targetFormId = row.formId || historyRes?.data?.formId;
         const targetWorkflowId = row.workflowId || historyRes?.data?.workflowId;
-        if (targetWorkflowId) {
-            workflowId.value = targetWorkflowId;
-        }
+        rowId.value = row.id;
+        workflowId.value = targetWorkflowId || '';
 
         if (historyRes?.data?.formSchemaSnapshot) {
             formSchema.value = typeof historyRes.data.formSchemaSnapshot === 'string'
@@ -155,7 +153,10 @@ const govueFlow = async (row) => {
         showCodeDialog.value = true;
     } catch (err) {
         console.error('获取待办详情失败:', err);
-        ElMessage.error('加载待办详情失败');
+        const handledMsg = err?.data?.message || err?.response?.data?.message;
+        if (!handledMsg) {
+            // ElMessage.error('加载待办详情失败');
+        }
     }
 };
 
@@ -169,14 +170,18 @@ watch(
     }
 );
 
-// 支持从消息中心点击跳转并自动定位打开对应审批抽屉
+// 支持从消息中心点击跳转并自动定位打开对应审批抽屉（限定仅自身路由激活时消费，防止 keep-alive 串扰）
+const selfRoutePath = route.path;
 watch(
-    () => route.query.instanceId,
-    async (instanceId) => {
+    () => [route.path, route.query.instanceId, route.query._notifyAt],
+    async ([currentPath, instanceId]) => {
+        if (currentPath !== selfRoutePath) return;
         const numericId = Number(instanceId);
         if (!Number.isFinite(numericId) || numericId <= 0) return;
         await govueFlow({ id: numericId });
-        router.replace({ path: route.path });
+        if (route.path === selfRoutePath && (route.query.instanceId || route.query._notifyAt)) {
+            router.replace({ path: route.path });
+        }
     },
     { immediate: true }
 );

@@ -21,13 +21,13 @@
                         mode="default"
                     >
                         <keep-alive :include="menuStore.cachedViews">
-                            <component :is="Component" :key="route.fullPath" />
+                            <component :is="Component" :key="getRouteTabKey(route)" />
                         </keep-alive>
                     </transition>
 
                     <!-- 2. 无动效模式：彻底脱离 transition 运行时管线，Vue 直接执行同步原子级 VNode 替换，DOM 内绝无新旧两层并存，杜绝任何纵向跳跃 -->
                     <keep-alive v-else :include="menuStore.cachedViews">
-                        <component :is="Component" :key="route.fullPath" />
+                        <component :is="Component" :key="getRouteTabKey(route)" />
                     </keep-alive>
                 </router-view>
             </div>
@@ -38,7 +38,7 @@
 <script setup>
 import { ref, watch, nextTick } from 'vue';
 import { useRoute } from 'vue-router';
-import useMenuStore from '@/stores/menu.js';
+import useMenuStore, { getRouteTabKey } from '@/stores/menu.js';
 import useLayoutStore from '@/stores/layout.js';
 
 const menuStore = useMenuStore();

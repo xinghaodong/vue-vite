@@ -1,5 +1,5 @@
 import { useRoute, useRouter } from 'vue-router';
-import useMenuStore from '@/stores/menu.js';
+import useMenuStore, { getRouteTabKey } from '@/stores/menu.js';
 
 export function useTabs() {
     const route = useRoute();
@@ -12,7 +12,7 @@ export function useTabs() {
      */
     const closeCurrentAndGo = target => {
         // 1. 关闭当前页签并清理视图缓存
-        menuStore.changeRemoveTab(route.fullPath);
+        menuStore.changeRemoveTab(getRouteTabKey(route));
 
         // 2. 跳转到目标页面 (若未传 target，则跳到系统自动计算的相邻标签)
         if (target) {

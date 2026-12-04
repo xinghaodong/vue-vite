@@ -122,6 +122,7 @@ function transformRoute(route) {
             keepalive: String(route.keepalive) === '1',
             title: route.name,
             breadcrumbs: route.breadcrumbs || [],
+            menutype: route.menutype,
         },
         url: `${route.url}`,
         keepalive: String(route.keepalive) === '1',

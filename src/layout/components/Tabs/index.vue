@@ -125,7 +125,7 @@ import {
     Document,
     HomeFilled,
 } from '@element-plus/icons-vue';
-import menuStore from '@/stores/menu';
+import menuStore, { getRouteTabKey } from '@/stores/menu';
 import useLayoutStore from '@/stores/layout';
 
 const emit = defineEmits(['refresh-route']);
@@ -172,7 +172,7 @@ const menuUrlMap = computed(() => {
 const syncRouteToTab = (currentRoute) => {
     if (!currentRoute || !currentRoute.path) return;
     const path = currentRoute.path;
-    const fullPath = currentRoute.fullPath || path;
+    const tabKey = getRouteTabKey(currentRoute);
 
     // 过滤非后台业务页面与根重定向
     if (path === '/login' || path === '/404' || path === '/') {
@@ -188,7 +188,7 @@ const syncRouteToTab = (currentRoute) => {
     }
 
     // ⚡ 性能守卫：若当前标签已是激活状态且已在池中，0 额外运算直接退出！
-    if (editableTabsValue.value === fullPath && activeTabArray.value.some((it) => it.url === fullPath)) {
+    if (editableTabsValue.value === tabKey && activeTabArray.value.some((it) => it.url === tabKey)) {
         return;
     }
 
@@ -198,18 +198,18 @@ const syncRouteToTab = (currentRoute) => {
 
     // 2. 仅在路由元信息缺失时，通过哈希字典 O(1) 兜底查找
     const matchedNode = (!routeTitle || !routeIcon)
-        ? (menuUrlMap.value.get(path) || menuUrlMap.value.get(fullPath))
+        ? (menuUrlMap.value.get(path) || menuUrlMap.value.get(tabKey))
         : null;
 
     const title = routeTitle || matchedNode?.name;
     if (title) {
         menuInfoStore.changeMenu({
             name: title,
-            url: fullPath,
+            url: tabKey,
             icon: routeIcon || matchedNode?.icon || '',
             code: currentRoute.name || matchedNode?.code || '',
         });
-        menuInfoStore.changeTabsValue(fullPath);
+        menuInfoStore.changeTabsValue(tabKey);
         menuInfoStore.addCachedView(currentRoute);
     }
 };
@@ -282,7 +282,7 @@ const canCloseRight = computed(() => {
 
 // 点击标签页跳转
 const handleTabClick = (pane) => {
-    if (pane.paneName && pane.paneName !== router.currentRoute.value.fullPath) {
+    if (pane.paneName && pane.paneName !== getRouteTabKey(router.currentRoute.value)) {
         router.push(pane.paneName);
     }
 };
@@ -336,7 +336,7 @@ const handleCommand = (command) => {
         case 'closeLeft':
             menuInfoStore.changeRemoveLeftAll(key);
             nextTick(() => {
-                if (router.currentRoute.value.fullPath !== editableTabsValue.value) {
+                if (getRouteTabKey(router.currentRoute.value) !== editableTabsValue.value) {
                     router.push(editableTabsValue.value);
                 }
             });
@@ -344,7 +344,7 @@ const handleCommand = (command) => {
         case 'closeRight':
             menuInfoStore.changeRemoveRightAll(key);
             nextTick(() => {
-                if (router.currentRoute.value.fullPath !== editableTabsValue.value) {
+                if (getRouteTabKey(router.currentRoute.value) !== editableTabsValue.value) {
                     router.push(editableTabsValue.value);
                 }
             });
@@ -352,7 +352,7 @@ const handleCommand = (command) => {
         case 'closeOther':
             menuInfoStore.changeRemoveOtherAll(key);
             nextTick(() => {
-                if (router.currentRoute.value.fullPath !== editableTabsValue.value) {
+                if (getRouteTabKey(router.currentRoute.value) !== editableTabsValue.value) {
                     router.push(editableTabsValue.value);
                 }
             });
@@ -360,7 +360,7 @@ const handleCommand = (command) => {
         case 'closeAll':
             menuInfoStore.changeRemoveAll();
             nextTick(() => {
-                if (router.currentRoute.value.fullPath !== editableTabsValue.value) {
+                if (getRouteTabKey(router.currentRoute.value) !== editableTabsValue.value) {
                     router.push(editableTabsValue.value);
                 }
             });

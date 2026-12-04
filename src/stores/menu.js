@@ -151,4 +151,17 @@ const menuStore = defineStore('menu', {
     },
 });
 
+/**
+ * 计算路由在多标签与 KeepAlive 中的唯一键：
+ * - 普通菜单页（menutype != 2 且未声明 meta.multiTab）按 route.path 合并，避免 ?query 参数导致重复开标签与组件销毁；
+ * - 按钮详情页（menutype == 2）或显式声明 multiTab 的路由按 route.fullPath 区分多实例。
+ */
+export function getRouteTabKey(route) {
+    if (!route) return '';
+    if (route.meta?.multiTab || String(route.meta?.menutype ?? '') === '2') {
+        return route.fullPath || route.path || '';
+    }
+    return route.path || '';
+}
+
 export default menuStore;
