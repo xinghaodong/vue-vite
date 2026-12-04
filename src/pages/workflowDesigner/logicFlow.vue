@@ -7,7 +7,7 @@
 
             <!-- <div class="toolbar" v-if="!workflowId"> -->
 
-            <el-card style="max-width: 480px" class="toolbar" v-if="!workflowId">
+            <el-card style="max-width: 480px" class="toolbar" v-if="!workflowId && !copilotVisible">
                 <el-form ref="ruleFormRef" :model="ruleForm" :rules="rules" label-width="80px" class="demo-ruleForm">
                     <el-form-item label="模板名称" prop="name">
                         <el-input v-model="ruleForm.name"></el-input>
@@ -26,13 +26,36 @@
                         </el-select>
                     </el-form-item>
                 </el-form>
-                <el-button type="primary" @click="saveWorkflow">保存流程</el-button>
+                <div class="toolbar-actions">
+                    <el-button type="primary" @click="saveWorkflow">保存流程</el-button>
+                    <el-button type="primary" plain @click="openCopilotPanel">✨ AI 生成流程</el-button>
+                    <el-button plain @click="handleAutoLayout">整理布局</el-button>
+                </div>
             </el-card>
 
             <!-- </div> -->
 
             <!-- 2. LogicFlow 画布容器 -->
             <div ref="containerRef" id="logic-flow-container" class="canvas"></div>
+
+            <!-- 2.5 右侧无遮罩 AI 流程图流式生成 Copilot 面板 -->
+            <WorkflowAiCopilot
+                v-if="!workflowId"
+                v-model:visible="copilotVisible"
+                v-model:form-id="ruleForm.formId"
+                :form-list="mockFormList"
+                :form-fields="currentFormFields"
+                :streaming="copilotStreaming"
+                :form-fields-count="currentFormFields.length"
+                :current-node-count="canvasNodeCount"
+                :think-logs="copilotThinkLogs"
+                :stream-code="copilotStreamCode"
+                :progress="copilotProgress"
+                @preview-form="previewForm"
+                @clear-canvas="clearCanvasForCopilot"
+                @generate="handleCopilotGenerate"
+                @stop="stopCopilotStream"
+            />
 
             <!-- 节点 / 连线配置抽屉 (ProDrawer) -->
             <ProDrawer
@@ -232,7 +255,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick, reactive, computed, watch } from 'vue';
+import { ref, onMounted, onBeforeUnmount, nextTick, reactive, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import DynamicForm from '@/pages/formDesign/components/DynamicForm.vue';
@@ -245,6 +268,8 @@ import {
     getApprovalHistory as fetchApprovalHistory,
     addWorkflow,
     getWorkflowDetail,
+    streamGenerateWorkflow,
+    autoLayoutWorkflowGraph,
 } from '@/api/workflow';
 import { getFormDesignDetail, getAllFormDesigns } from '@/api/formDesign';
 import { getAllUsers } from '@/api/user';
@@ -252,6 +277,7 @@ import { getOrganizationList } from '@/api/organization';
 import { getRoleList } from '@/api/role';
 import { useTabs } from '@/composables/useTabs';
 import ApproverRuleConfig from './components/ApproverRuleConfig.vue';
+import WorkflowAiCopilot from './components/WorkflowAiCopilot.vue';
 import {
     extractApproverRule,
     validateApproverRule,
@@ -652,6 +678,8 @@ const initLogicFlow = () => {
 
     // 原有画布渲染逻辑
     lf.render();
+    lf.on('node:add', refreshCanvasNodeCount);
+    lf.on('node:delete', refreshCanvasNodeCount);
     // 回显数据
     if (idkey) {
         lf.renderRawData(dataObj.value);
@@ -661,6 +689,7 @@ const initLogicFlow = () => {
             });
         }
     }
+    refreshCanvasNodeCount();
 };
 
 // 🌟 应用配置逻辑（适配连线及节点两种模式）
@@ -860,11 +889,15 @@ const saveWorkflow = async () => {
         return;
     }
 
-    // 2. 🌟 排他条件网关强校验：至少 2 条出边，且必须配置分支条件
+    // 2. 🌟 连线与排他条件网关强校验：普通节点最多 1 条出边，条件网关至少 2 条出边且需配置条件
     for (const node of nodes) {
+        const nodeName = (typeof node.text === 'string' ? node.text : node.text?.value) || node.id || '节点';
+        const outgoing = edges.filter(e => e.sourceNodeId === node.id);
+        if ((node.type === 'start-node' || node.type === 'rect' || node.type === 'ai-agent') && outgoing.length > 1) {
+            ElMessage.warning(`普通节点【${nodeName}】仅允许 1 条出边，多分支条件判断请改用【条件网关(diamond)】节点分流`);
+            return;
+        }
         if (node.type === 'diamond') {
-            const nodeName = node.text?.value || '条件网关';
-            const outgoing = edges.filter(e => e.sourceNodeId === node.id);
             if (outgoing.length < 2) {
                 ElMessage.warning(`条件网关【${nodeName}】必须至少连接 2 条分支连线（当前仅有 ${outgoing.length} 条）`);
                 return;
@@ -992,6 +1025,202 @@ const findAll = async () => {
     }
 };
 
+// ================= ✨ AI 流程图流式生成 Copilot 与自动排版 =================
+const copilotVisible = ref(false);
+const copilotStreaming = ref(false);
+const copilotThinkLogs = ref([]);
+const copilotStreamCode = ref('');
+const canvasNodeCount = ref(0);
+const copilotProgress = reactive({
+    drawnNodes: 0,
+    totalNodes: 0,
+    drawnEdges: 0,
+    totalEdges: 0,
+});
+let copilotAbortController = null;
+
+const refreshCanvasNodeCount = () => {
+    const raw = lf?.getGraphRawData ? lf.getGraphRawData() : lf?.getGraphData?.();
+    canvasNodeCount.value = Array.isArray(raw?.nodes) ? raw.nodes.length : 0;
+};
+
+const openCopilotPanel = () => {
+    refreshCanvasNodeCount();
+    copilotVisible.value = true;
+};
+
+const clearCanvasForCopilot = () => {
+    if (!lf || copilotStreaming.value) return;
+    lf.clearData();
+    refreshCanvasNodeCount();
+    ElMessage.success('已清空画布，可全新开始绘制');
+};
+
+const stopCopilotStream = () => {
+    if (copilotAbortController) {
+        copilotAbortController.abort();
+        copilotAbortController = null;
+    }
+    copilotStreaming.value = false;
+};
+
+const handleCopilotGenerate = async (prompt) => {
+    if (!lf) {
+        ElMessage.warning('画布尚未初始化完成');
+        return;
+    }
+    stopCopilotStream();
+    copilotThinkLogs.value = [];
+    copilotStreamCode.value = '';
+    copilotProgress.drawnNodes = 0;
+    copilotProgress.totalNodes = 0;
+    copilotProgress.drawnEdges = 0;
+    copilotProgress.totalEdges = 0;
+    copilotStreaming.value = true;
+
+    const currentRaw = lf.getGraphRawData ? lf.getGraphRawData() : lf.getGraphData();
+    const hasExisting = Array.isArray(currentRaw?.nodes) && currentRaw.nodes.length > 0;
+    const backupGraph = hasExisting ? JSON.parse(JSON.stringify(currentRaw)) : null;
+    let streamCompletedSuccessfully = false;
+
+    copilotAbortController = new AbortController();
+    try {
+        await streamGenerateWorkflow(
+            {
+                prompt,
+                formId: ruleForm.value.formId ? Number(ruleForm.value.formId) : null,
+                edgeType: currentEdgeType.value || 'bezier',
+                currentGraph: hasExisting ? currentRaw : null,
+                currentName: ruleForm.value.name || '',
+            },
+            {
+                signal: copilotAbortController.signal,
+                onThink: (data) => {
+                    copilotThinkLogs.value.push({
+                        step: data?.step || 'info',
+                        message: data?.message || '',
+                    });
+                },
+                onToken: (data) => {
+                    if (data?.delta) {
+                        copilotStreamCode.value += data.delta;
+                    }
+                },
+                onReset: (meta) => {
+                    copilotStreamCode.value = '';
+                    if (meta?.name && !ruleForm.value.name) {
+                        ruleForm.value.name = meta.name;
+                    }
+                    if (meta?.description && !ruleForm.value.description) {
+                        ruleForm.value.description = meta.description;
+                    }
+                    if (meta?.edgeType) {
+                        currentEdgeType.value = meta.edgeType;
+                        ruleForm.value.edgeType = meta.edgeType;
+                        setEdgeType(meta.edgeType);
+                    }
+                    copilotProgress.drawnNodes = 0;
+                    copilotProgress.drawnEdges = 0;
+                    copilotProgress.totalNodes = Number(meta?.nodeCount || 0);
+                    copilotProgress.totalEdges = Number(meta?.edgeCount || 0);
+                    lf.clearData();
+                    canvasNodeCount.value = 0;
+                },
+                onNode: ({ node }) => {
+                    if (!node || lf.getNodeModelById?.(node.id)) return;
+                    lf.addNode(node);
+                    copilotProgress.drawnNodes += 1;
+                    canvasNodeCount.value = copilotProgress.drawnNodes;
+                },
+                onEdge: ({ edge }) => {
+                    if (!edge || lf.getEdgeModelById?.(edge.id)) return;
+                    const createdEdge = lf.addEdge(edge);
+                    copilotProgress.drawnEdges += 1;
+                    const edgeId = createdEdge?.id || edge.id;
+                    if (edgeId && lf.openEdgeAnimation) {
+                        try {
+                            lf.openEdgeAnimation(edgeId);
+                            setTimeout(() => {
+                                try {
+                                    lf?.closeEdgeAnimation?.(edgeId);
+                                } catch {
+                                    // ignore cleanup error
+                                }
+                            }, 900);
+                        } catch {
+                            // ignore animation error
+                        }
+                    }
+                },
+                onDone: (payload) => {
+                    streamCompletedSuccessfully = true;
+                    if (payload?.graphData) {
+                        lf.render(payload.graphData);
+                        if (!hasExisting) {
+                            try {
+                                lf.fitView?.(70);
+                            } catch {
+                                // ignore
+                            }
+                        }
+                        refreshCanvasNodeCount();
+                    }
+                    copilotThinkLogs.value.push({
+                        step: 'done',
+                        message: `流程图《${payload?.name || ruleForm.value.name || '审批流程'}》绘制与校验完成，点击保存即可启用。`,
+                    });
+                    ElMessage.success('AI 流程图流式绘制完成');
+                },
+                onError: (err) => {
+                    const msg = err?.message || 'AI 生成流程图失败';
+                    copilotThinkLogs.value.push({ step: 'error', message: msg });
+                    ElMessage.error(msg);
+                },
+            },
+        );
+    } catch {
+        // 错误已通过 onError 提示
+    } finally {
+        if (!streamCompletedSuccessfully) {
+            if (backupGraph) {
+                lf.render(backupGraph);
+                refreshCanvasNodeCount();
+                copilotThinkLogs.value.push({
+                    step: 'info',
+                    message: '本次生成未完成，已自动恢复修改前的完整流程图。',
+                });
+            } else {
+                lf.clearData();
+                refreshCanvasNodeCount();
+            }
+        }
+        copilotStreaming.value = false;
+        copilotAbortController = null;
+    }
+};
+
+const handleAutoLayout = async () => {
+    if (!lf) return;
+    const raw = lf.getGraphRawData ? lf.getGraphRawData() : lf.getGraphData();
+    if (!Array.isArray(raw?.nodes) || raw.nodes.length === 0) {
+        ElMessage.info('画布暂无节点可排版');
+        return;
+    }
+    try {
+        const res = await autoLayoutWorkflowGraph({
+            graphData: raw,
+            edgeType: currentEdgeType.value || 'bezier',
+        });
+        if (res?.code === 200 && res?.data) {
+            lf.render(res.data);
+            lf.fitView?.(70);
+            ElMessage.success('已完成自动分层排版');
+        }
+    } catch (err) {
+        console.error('自动排版失败:', err);
+    }
+};
+
 const designNoPage = async () => {
     const res = await getAllFormDesigns({ status: '1' });
     if (res.code === 200) {
@@ -1009,6 +1238,10 @@ onMounted(() => {
     }
     findAll();
     designNoPage();
+});
+
+onBeforeUnmount(() => {
+    stopCopilotStream();
 });
 </script>
 
@@ -1044,7 +1277,7 @@ onMounted(() => {
     position: absolute;
     right: 14px;
     top: 70px;
-    width: 280px;
+    width: 300px;
     padding: 16px 14px;
     text-align: center;
     z-index: 10;
@@ -1053,6 +1286,13 @@ onMounted(() => {
     border: 1px solid var(--el-border-color-light);
     box-shadow: var(--el-box-shadow-light);
     transition: background-color 0.3s ease, border-color 0.3s ease;
+}
+
+.toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
 }
 
 /* 3. LogicFlow 画布容器 */

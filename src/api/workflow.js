@@ -1,4 +1,5 @@
 import { oGet, oPost } from '@/utils/request';
+import { postSseStream } from '@/utils/sseStream';
 
 /**
  * 获取我发起的流程实例列表（支持分页、按标题搜索）
@@ -106,6 +107,40 @@ export function updateWorkflow(params) {
  */
 export function deleteWorkflow(params) {
     return oPost('/logic-flow/remove', params);
+}
+
+/**
+ * SSE 流式 AI 生成 / 增量微调审批流程图
+ */
+export async function streamGenerateWorkflow(payload, handlers = {}) {
+    const { onThink, onToken, onReset, onNode, onEdge, onDone, onError, signal } = handlers;
+    try {
+        await postSseStream(
+            '/logic-flow/ai/generate/stream',
+            payload,
+            (type, data) => {
+                if (type === 'think') onThink?.(data);
+                else if (type === 'token') onToken?.(data);
+                else if (type === 'reset') onReset?.(data);
+                else if (type === 'node') onNode?.(data);
+                else if (type === 'edge') onEdge?.(data);
+                else if (type === 'done') onDone?.(data);
+                else if (type === 'error') onError?.(data);
+            },
+            signal,
+        );
+    } catch (err) {
+        if (err?.name === 'AbortError') return;
+        onError?.(err);
+        throw err;
+    }
+}
+
+/**
+ * 一键 DAG 分层拓扑自动排版
+ */
+export function autoLayoutWorkflowGraph(params) {
+    return oPost('/logic-flow/ai/auto-layout', params);
 }
 
 /**
