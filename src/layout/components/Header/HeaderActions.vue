@@ -21,6 +21,9 @@
             </div>
         </el-tooltip> -->
 
+        <!-- 1.5 全局站内信消息铃铛（实时推送 + 未读红点 + 历史已读管理） -->
+        <NotificationBell />
+
         <!-- 2. 暗黑模式切换按钮 (触发 View Transitions 圆形扩散特效) -->
         <el-tooltip :content="isDark ? '切换至亮色模式' : '切换至暗黑模式'" placement="bottom">
             <div class="action-icon-btn theme-toggle-btn" @click="handleToggleTheme($event)">
@@ -76,12 +79,15 @@ import { Moon, Sunny, FullScreen, Aim, ArrowDown, SwitchButton, Setting } from '
 import { ElMessageBox } from 'element-plus';
 import useUserInfoStore from '@/stores/user';
 import useLayoutStore from '@/stores/layout';
+import { useNotificationStore } from '@/stores/notification';
 import { useTheme } from '@/composables/useTheme';
+import NotificationBell from './NotificationBell.vue';
 
 const { proxy } = getCurrentInstance();
 const router = useRouter();
 const userStore = useUserInfoStore();
 const layoutStore = useLayoutStore();
+const notificationStore = useNotificationStore();
 const { userInfo } = storeToRefs(userStore);
 
 // 🌟 引入基于 View Transitions API 的圆形扩散主题切换
@@ -146,7 +152,8 @@ const handleUserCommand = (command) => {
             } catch (err) {
                 console.warn('注销请求异常(已忽略):', err);
             }
-            // 清理本地凭据
+            // 清理实时推送连接与本地凭据
+            notificationStore.resetAll();
             sessionStorage.clear();
             localStorage.removeItem('token');
             router.push('/login');
@@ -167,7 +174,7 @@ onBeforeUnmount(() => {
 .header-actions-container {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 4px;
     height: 100%;
 }
 

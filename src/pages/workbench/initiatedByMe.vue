@@ -46,15 +46,20 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Loading } from '@element-plus/icons-vue';
 import useUserInfoStore from '@/stores/user.js';
+import { useNotificationStore } from '@/stores/notification.js';
 import ApprovalDrawer from './components/ApprovalDrawer.vue';
 import { getMyInstances, getApprovalHistory } from '@/api/workflow';
 import { getFormDesignDetail } from '@/api/formDesign';
 
+const route = useRoute();
+const router = useRouter();
 const userInfoStore = useUserInfoStore();
+const notificationStore = useNotificationStore();
 const proTableRef = ref(null);
 
 const showCodeDialog = ref(false);
@@ -104,21 +109,26 @@ const govueFlow = async (row) => {
     workflowId.value = row.workflowId;
 
     try {
-        const [res, historyRes] = await Promise.all([
-            getFormDesignDetail({ id: row.formId }),
-            getApprovalHistory({ id: row.id }),
-        ]);
+        const historyRes = await getApprovalHistory({ id: row.id });
+        const targetFormId = row.formId || historyRes?.data?.formId;
+        const targetWorkflowId = row.workflowId || historyRes?.data?.workflowId;
+        if (targetWorkflowId) {
+            workflowId.value = targetWorkflowId;
+        }
 
         if (historyRes?.data?.formSchemaSnapshot) {
             formSchema.value = typeof historyRes.data.formSchemaSnapshot === 'string'
                 ? JSON.parse(historyRes.data.formSchemaSnapshot)
                 : historyRes.data.formSchemaSnapshot;
             uiConfig.value = historyRes.data.uiConfigSnapshot || {};
-            formName.value = res?.data?.name || row.title || '审批详情';
-        } else if (res?.data) {
-            formSchema.value = res.data.schema ? JSON.parse(res.data.schema) : {};
-            uiConfig.value = res.data.ui_config || {};
-            formName.value = res.data.name || row.title || '审批详情';
+            formName.value = historyRes.data.title || row.title || '审批详情';
+        } else if (targetFormId) {
+            const res = await getFormDesignDetail({ id: targetFormId });
+            if (res?.data) {
+                formSchema.value = res.data.schema ? JSON.parse(res.data.schema) : {};
+                uiConfig.value = res.data.ui_config || {};
+                formName.value = res.data.name || row.title || '审批详情';
+            }
         }
 
         formData.value = historyRes?.data?.formData || {};
@@ -128,6 +138,28 @@ const govueFlow = async (row) => {
         ElMessage.error('加载流程详情失败');
     }
 };
+
+// 收到审批通过/驳回实时推送时自动刷新我发起的列表
+watch(
+    () => notificationStore.lastEventVersion,
+    () => {
+        if (['approved', 'rejected'].includes(notificationStore.lastNotification?.type)) {
+            proTableRef.value?.refresh();
+        }
+    }
+);
+
+// 支持从消息中心点击跳转并自动定位打开对应流程详情抽屉
+watch(
+    () => route.query.instanceId,
+    async (instanceId) => {
+        const numericId = Number(instanceId);
+        if (!Number.isFinite(numericId) || numericId <= 0) return;
+        await govueFlow({ id: numericId });
+        router.replace({ path: route.path });
+    },
+    { immediate: true }
+);
 </script>
 
 <style scoped>

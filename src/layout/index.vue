@@ -19,17 +19,19 @@
 </template>
 
 <script setup>
-import { computed, onMounted } from 'vue';
+import { computed, onMounted, onBeforeUnmount } from 'vue';
 import LayoutVertical from './modes/LayoutVertical.vue';
 import LayoutColumns from './modes/LayoutColumns.vue';
 import LayoutHorizontal from './modes/LayoutHorizontal.vue';
 import LayoutMixed from './modes/LayoutMixed.vue';
 import SettingDrawer from './components/SettingDrawer/index.vue';
 import useLayoutStore from '@/stores/layout.js';
+import { useNotificationStore } from '@/stores/notification.js';
 import { initTheme } from '@/composables/useTheme';
 import { useReconstructionStream } from '@/composables/useReconstructionStream';
 
 const layoutStore = useLayoutStore();
+const notificationStore = useNotificationStore();
 
 // 四大布局策略映射字典
 const layoutModeMap = {
@@ -52,6 +54,12 @@ onMounted(() => {
     initTheme();
     // 检查后台是否有进行中的实景三维建模任务
     checkBackgroundTasks();
+    // 初始化站内信未读数与全局 SSE 实时通知长连接
+    notificationStore.init();
+});
+
+onBeforeUnmount(() => {
+    notificationStore.stopStream(true);
 });
 </script>
 

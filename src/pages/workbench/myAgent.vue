@@ -50,14 +50,19 @@
 </template>
 
 <script setup>
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import ApprovalDrawer from './components/ApprovalDrawer.vue';
 import useUserInfoStore from '@/stores/user.js';
+import { useNotificationStore } from '@/stores/notification.js';
 import { getMyTodoInstances, approveWorkflow, getApprovalHistory } from '@/api/workflow';
 import { getFormDesignDetail } from '@/api/formDesign';
 
+const route = useRoute();
+const router = useRouter();
 const userInfoStore = useUserInfoStore();
+const notificationStore = useNotificationStore();
 const proTableRef = ref(null);
 
 const showCodeDialog = ref(false);
@@ -124,21 +129,26 @@ const govueFlow = async (row) => {
     workflowId.value = row.workflowId;
 
     try {
-        const [res, historyRes] = await Promise.all([
-            getFormDesignDetail({ id: row.formId }),
-            getApprovalHistory({ id: row.id }),
-        ]);
+        const historyRes = await getApprovalHistory({ id: row.id });
+        const targetFormId = row.formId || historyRes?.data?.formId;
+        const targetWorkflowId = row.workflowId || historyRes?.data?.workflowId;
+        if (targetWorkflowId) {
+            workflowId.value = targetWorkflowId;
+        }
 
         if (historyRes?.data?.formSchemaSnapshot) {
             formSchema.value = typeof historyRes.data.formSchemaSnapshot === 'string'
                 ? JSON.parse(historyRes.data.formSchemaSnapshot)
                 : historyRes.data.formSchemaSnapshot;
             uiConfig.value = historyRes.data.uiConfigSnapshot || {};
-            formName.value = res?.data?.name || row.title || '待办审批';
-        } else if (res?.data) {
-            formSchema.value = res.data.schema ? JSON.parse(res.data.schema) : {};
-            uiConfig.value = res.data.ui_config || {};
-            formName.value = res.data.name || row.title || '待办审批';
+            formName.value = historyRes.data.title || row.title || '待办审批';
+        } else if (targetFormId) {
+            const res = await getFormDesignDetail({ id: targetFormId });
+            if (res?.data) {
+                formSchema.value = res.data.schema ? JSON.parse(res.data.schema) : {};
+                uiConfig.value = res.data.ui_config || {};
+                formName.value = res.data.name || row.title || '待办审批';
+            }
         }
 
         formData.value = historyRes?.data?.formData || {};
@@ -148,6 +158,28 @@ const govueFlow = async (row) => {
         ElMessage.error('加载待办详情失败');
     }
 };
+
+// 收到实时新待办推送时自动静默刷新列表
+watch(
+    () => notificationStore.lastEventVersion,
+    () => {
+        if (notificationStore.lastNotification?.type === 'todo') {
+            proTableRef.value?.refresh();
+        }
+    }
+);
+
+// 支持从消息中心点击跳转并自动定位打开对应审批抽屉
+watch(
+    () => route.query.instanceId,
+    async (instanceId) => {
+        const numericId = Number(instanceId);
+        if (!Number.isFinite(numericId) || numericId <= 0) return;
+        await govueFlow({ id: numericId });
+        router.replace({ path: route.path });
+    },
+    { immediate: true }
+);
 </script>
 
 <style scoped>
