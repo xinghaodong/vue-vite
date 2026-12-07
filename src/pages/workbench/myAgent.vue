@@ -11,7 +11,7 @@
         >
             <!-- 任务类型标签 -->
             <template #taskType="{ row }">
-                <el-tag v-if="row.status == 1 && row.formData?._isSuspended" type="warning" effect="dark">
+                <el-tag v-if="row.status == 1 && (row.isSuspended || row.formData?._isSuspended)" type="warning" effect="dark">
                     ⚠️ 待特批放行
                 </el-tag>
                 <el-tag v-else type="primary" effect="plain">
@@ -22,11 +22,11 @@
             <!-- 操作列 -->
             <template #operation="{ row }">
                 <el-button
-                    :type="(row.status == 1 && row.formData?._isSuspended) ? 'warning' : 'primary'"
+                    :type="(row.status == 1 && (row.isSuspended || row.formData?._isSuspended)) ? 'warning' : 'primary'"
                     link
                     @click="govueFlow(row)"
                 >
-                    {{ (row.status == 1 && row.formData?._isSuspended) ? '特批放行' : '审批' }}
+                    {{ (row.status == 1 && (row.isSuspended || row.formData?._isSuspended)) ? '特批放行' : '审批' }}
                 </el-button>
             </template>
         </ProTable>

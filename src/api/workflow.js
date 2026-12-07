@@ -23,6 +23,13 @@ export function getMyDoneInstances(params = {}) {
 }
 
 /**
+ * 获取首页实时业务驾驶舱汇总统计与最近待办快捷列表
+ */
+export function getWorkbenchSummary(params = {}) {
+    return oGet('/logic-flow/workbenchSummary', params);
+}
+
+/**
  * 发起人主动撤回未完结流程
  */
 export function withdrawWorkflow(params) {

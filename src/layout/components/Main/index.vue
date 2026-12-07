@@ -103,7 +103,7 @@ defineExpose({
     box-sizing: border-box;
     display: grid;
     grid-template-columns: 100%;
-    grid-template-rows: 1fr;
+    grid-template-rows: minmax(0, 1fr);
     position: relative;
     overflow: hidden;
 }
@@ -111,6 +111,7 @@ defineExpose({
 .main-content-box > * {
     grid-area: 1 / 1 / 2 / 2;
     min-width: 0;
+    min-height: 0;
     width: 100%;
 }
 
