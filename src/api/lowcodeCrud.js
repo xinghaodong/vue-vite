@@ -1,6 +1,5 @@
 import { oGet, oPost } from '@/utils/request';
-
-const BASE_URL = (import.meta.env.VITE_PROXY_DOMAIN || '/api').replace(/\/$/, '');
+import { postSseStream } from '@/utils/sseStream';
 
 /**
  * AI 同步生成 / 增量微调 CRUD Schema（非流式兜底）
@@ -17,7 +16,7 @@ export function generateCrudSchema(params) {
 }
 
 /**
- * SSE 流式生成 / 增量微调 CRUD Schema（POST + ReadableStream，支持 JWT 鉴权与长 Prompt）
+ * SSE 流式生成 / 增量微调 CRUD Schema（POST + ReadableStream，复用统一 sseStream 解码器）
  * 事件格式: event: think | field | done | error
  *
  * @param {{
@@ -37,17 +36,8 @@ export function generateCrudSchema(params) {
  */
 export async function streamGenerateCrudSchema(payload, handlers = {}) {
     const { onThink, onField, onDone, onError, signal } = handlers;
-    const token = sessionStorage.getItem('token') || '';
 
-    const dispatchEvent = (eventName, rawData) => {
-        if (!rawData) return;
-        let parsed = rawData;
-        try {
-            parsed = JSON.parse(rawData);
-        } catch {
-            // 保留原始文本
-        }
-        const type = parsed?.type || eventName || 'message';
+    const dispatchEvent = (type, parsed) => {
         if (type === 'think') {
             onThink?.(parsed);
         } else if (type === 'field') {
@@ -60,73 +50,7 @@ export async function streamGenerateCrudSchema(payload, handlers = {}) {
     };
 
     try {
-        const response = await fetch(`${BASE_URL}/lowcode-crud/generate/stream`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Accept: 'text/event-stream',
-                ...(token ? { Authorization: `Bearer ${token}` } : {}),
-            },
-            body: JSON.stringify(payload),
-            signal,
-        });
-
-        if (!response.ok) {
-            const errText = await response.text().catch(() => '');
-            let errMsg = `AI 生成请求失败 (${response.status})`;
-            try {
-                const errJson = JSON.parse(errText);
-                errMsg = errJson?.message || errMsg;
-            } catch {
-                if (errText) errMsg = errText;
-            }
-            throw new Error(errMsg);
-        }
-
-        if (!response.body) {
-            throw new Error('浏览器不支持流式响应读取');
-        }
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let buffer = '';
-
-        const processBlock = block => {
-            const lines = block.split(/\r?\n/);
-            let eventName = 'message';
-            const dataLines = [];
-
-            for (const line of lines) {
-                if (!line || line.startsWith(':')) continue;
-                if (line.startsWith('event:')) {
-                    eventName = line.slice(6).trim();
-                } else if (line.startsWith('data:')) {
-                    dataLines.push(line.slice(5).trimStart());
-                }
-            }
-
-            if (dataLines.length > 0) {
-                dispatchEvent(eventName, dataLines.join('\n'));
-            }
-        };
-
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) {
-                if (buffer.trim()) {
-                    processBlock(buffer);
-                }
-                break;
-            }
-            buffer += decoder.decode(value, { stream: true });
-            const parts = buffer.split(/\r?\n\r?\n/);
-            buffer = parts.pop() || '';
-            for (const block of parts) {
-                if (block.trim()) {
-                    processBlock(block);
-                }
-            }
-        }
+        await postSseStream('/lowcode-crud/generate/stream', payload, dispatchEvent, signal);
     } catch (err) {
         if (err?.name === 'AbortError') {
             return;

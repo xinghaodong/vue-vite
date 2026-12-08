@@ -1,6 +1,7 @@
 import { oGet, oPost } from '@/utils/request';
+import { UNIFIED_SSE_URL } from '@/utils/sseStream';
 
-export const NOTIFICATION_STREAM_URL = `${(import.meta.env.VITE_PROXY_DOMAIN || '/api').replace(/\/$/, '')}/notifications/stream`;
+export const NOTIFICATION_STREAM_URL = UNIFIED_SSE_URL;
 
 /**
  * 分页查询当前登录用户的站内信列表

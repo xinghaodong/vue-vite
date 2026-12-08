@@ -54,12 +54,3 @@ export function uploadReconstructionZip(formData, onProgress) {
         },
     });
 }
-
-/**
- * 获取实景三维建模 SSE 实时推送地址
- */
-export function getReconstructionStreamUrl() {
-    // 兼容环境变量配置基地址，与 axios 通道保持一致
-    const base = import.meta.env.VITE_PROXY_DOMAIN || import.meta.env.VITE_APP_BASE_API || (import.meta.env.DEV ? 'http://127.0.0.1:3001/api' : '/api');
-    return `${base.replace(/\/+$/, '')}/reconstruction/stream`;
-}

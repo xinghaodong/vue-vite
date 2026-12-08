@@ -3,8 +3,8 @@ import { defineStore } from 'pinia';
 import { ElNotification } from 'element-plus';
 import router from '@/router';
 import useMenuStore from '@/stores/menu';
+import { sseHub } from '@/utils/sseStream';
 import {
-    NOTIFICATION_STREAM_URL,
     getNotificationList,
     getNotificationUnreadCount,
     markNotificationRead,
@@ -27,21 +27,22 @@ const findMenuUrlByComponent = (menus = [], targetComponent) => {
     return null;
 };
 
-let streamAbortController = null;
-let reconnectTimer = null;
-let reconnectAttempt = 0;
-let manualStop = false;
+let unsubNotification = null;
+let unsubLegacyMessage = null;
 
 export const useNotificationStore = defineStore('notification', {
     state: () => ({
         unreadCount: 0,
         recentItems: [],
         loading: false,
-        connected: false,
         lastEventVersion: 0,
         lastNotification: null,
         seenLiveIds: new Set(),
     }),
+
+    getters: {
+        connected: () => sseHub.connected.value,
+    },
 
     actions: {
         async init() {
@@ -202,124 +203,42 @@ export const useNotificationStore = defineStore('notification', {
             });
         },
 
+        bindSseListeners() {
+            if (!unsubNotification) {
+                unsubNotification = sseHub.on('notification', parsed => {
+                    if (parsed && typeof parsed === 'object') {
+                        this.handleIncomingSseNotification(parsed);
+                    }
+                });
+            }
+            if (!unsubLegacyMessage) {
+                unsubLegacyMessage = sseHub.on('message', parsed => {
+                    if (parsed && typeof parsed === 'object' && parsed.id && parsed.title) {
+                        this.handleIncomingSseNotification(parsed);
+                    }
+                });
+            }
+        },
+
+        unbindSseListeners() {
+            unsubNotification?.();
+            unsubNotification = null;
+            unsubLegacyMessage?.();
+            unsubLegacyMessage = null;
+        },
+
         startStream() {
             const token = sessionStorage.getItem('token');
             if (!token) return;
-
-            this.stopStream(false);
-            manualStop = false;
-
-            const authHeader = token.startsWith('Bearer ') ? token : `Bearer ${token}`;
-            const controller = new AbortController();
-            streamAbortController = controller;
-
-            const connect = async () => {
-                try {
-                    const response = await fetch(NOTIFICATION_STREAM_URL, {
-                        method: 'GET',
-                        headers: {
-                            Accept: 'text/event-stream',
-                            Authorization: authHeader,
-                        },
-                        signal: controller.signal,
-                    });
-
-                    if (response.status === 401) {
-                        this.connected = false;
-                        return;
-                    }
-                    if (!response.ok || !response.body) {
-                        throw new Error(`HTTP ${response.status}`);
-                    }
-
-                    this.connected = true;
-                    reconnectAttempt = 0;
-
-                    const reader = response.body.getReader();
-                    const decoder = new TextDecoder('utf-8');
-                    let buffer = '';
-
-                    while (true) {
-                        const { done, value } = await reader.read();
-                        if (done) break;
-
-                        buffer += decoder.decode(value, { stream: true });
-                        const blocks = buffer.split(/\r?\n\r?\n/);
-                        buffer = blocks.pop() || '';
-
-                        for (const block of blocks) {
-                            const lines = block.split(/\r?\n/);
-                            let eventName = 'message';
-                            const dataLines = [];
-                            for (const line of lines) {
-                                if (line.startsWith('event:')) {
-                                    eventName = line.slice(6).trim();
-                                } else if (line.startsWith('data:')) {
-                                    dataLines.push(line.slice(5).trim());
-                                }
-                            }
-                            if (dataLines.length === 0) continue;
-                            const rawData = dataLines.join('\n');
-                            let parsed = rawData;
-                            try {
-                                parsed = JSON.parse(rawData);
-                            } catch {
-                                // ignore non-JSON chunk
-                            }
-                            if (eventName === 'notification' && parsed && typeof parsed === 'object') {
-                                this.handleIncomingSseNotification(parsed);
-                            } else if (
-                                eventName === 'message' &&
-                                parsed &&
-                                typeof parsed === 'object' &&
-                                parsed.id &&
-                                parsed.title
-                            ) {
-                                this.handleIncomingSseNotification(parsed);
-                            }
-                        }
-                    }
-
-                    this.connected = false;
-                    if (!manualStop) {
-                        this.scheduleReconnect();
-                    }
-                } catch (err) {
-                    this.connected = false;
-                    if (controller.signal.aborted || manualStop) return;
-                    console.warn('[NotificationSSE] 连接中断，准备重连:', err?.message || err);
-                    this.scheduleReconnect();
-                }
-            };
-
-            connect();
-        },
-
-        scheduleReconnect() {
-            if (manualStop) return;
-            if (reconnectTimer) clearTimeout(reconnectTimer);
-            const delay = Math.min(30000, 2000 * Math.pow(2, reconnectAttempt));
-            reconnectAttempt += 1;
-            reconnectTimer = setTimeout(() => {
-                if (!manualStop && sessionStorage.getItem('token')) {
-                    this.startStream();
-                }
-            }, delay);
+            this.bindSseListeners();
+            sseHub.connect();
         },
 
         stopStream(isManual = true) {
             if (isManual) {
-                manualStop = true;
+                this.unbindSseListeners();
+                sseHub.disconnect();
             }
-            if (reconnectTimer) {
-                clearTimeout(reconnectTimer);
-                reconnectTimer = null;
-            }
-            if (streamAbortController) {
-                streamAbortController.abort();
-                streamAbortController = null;
-            }
-            this.connected = false;
         },
 
         resetAll() {
