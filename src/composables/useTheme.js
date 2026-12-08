@@ -29,25 +29,37 @@ export const initTheme = () => {
         document.documentElement.classList.remove('dark');
     }
 
+    let savedColor = '#409EFF';
+    let savedDarkTone = 'soft';
+    let savedGlassHeader = true;
+    let savedSidebarStyle = 'capsule';
+
     try {
         const layoutStore = useLayoutStore();
-        applyThemeColor(layoutStore.primaryColor || '#409EFF', isDark.value);
+        savedColor = layoutStore.primaryColor || savedColor;
+        savedDarkTone = layoutStore.darkTone || savedDarkTone;
+        savedGlassHeader = layoutStore.glassHeader ?? savedGlassHeader;
+        savedSidebarStyle = layoutStore.sidebarStyle || savedSidebarStyle;
+        layoutStore.syncVisualAttrsToDom();
     } catch (_) {
-        let savedColor = '#409EFF';
         try {
             for (let i = 0; i < localStorage.length; i++) {
                 const key = localStorage.key(i);
                 if (key && key.startsWith('system-layout-settings')) {
                     const data = JSON.parse(localStorage.getItem(key) || '{}');
-                    if (data.primaryColor) {
-                        savedColor = data.primaryColor;
-                        break;
-                    }
+                    if (data.primaryColor) savedColor = data.primaryColor;
+                    if (data.darkTone) savedDarkTone = data.darkTone;
+                    if (typeof data.glassHeader === 'boolean') savedGlassHeader = data.glassHeader;
+                    if (data.sidebarStyle) savedSidebarStyle = data.sidebarStyle;
+                    break;
                 }
             }
         } catch (_) {}
-        applyThemeColor(savedColor, isDark.value);
+        document.documentElement.setAttribute('data-dark-tone', savedDarkTone);
+        document.documentElement.setAttribute('data-sidebar-style', savedSidebarStyle);
+        document.documentElement.classList.toggle('app-glass-header', savedGlassHeader);
     }
+    applyThemeColor(savedColor, isDark.value, savedDarkTone);
 };
 
 export function useTheme() {
@@ -133,12 +145,17 @@ export function useTheme() {
             document.documentElement.classList.remove('dark');
         }
 
-        // 🌟 联动刷新当前主题色在暗黑/明亮模式下的色阶衍生变量
+        // 🌟 联动刷新当前主题色在暗黑/明亮模式及当前暗黑调色板下的色阶衍生变量
         try {
             const layoutStore = useLayoutStore();
-            applyThemeColor(layoutStore.primaryColor || '#409EFF', targetDark);
+            layoutStore.syncVisualAttrsToDom();
+            applyThemeColor(
+                layoutStore.primaryColor || '#409EFF',
+                targetDark,
+                layoutStore.darkTone || 'soft'
+            );
         } catch (_) {
-            applyThemeColor('#409EFF', targetDark);
+            applyThemeColor('#409EFF', targetDark, 'soft');
         }
 
         // 如果传入了用户信息，异步静默同步后端偏好设置

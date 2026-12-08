@@ -1252,7 +1252,7 @@ onBeforeUnmount(() => {
  * ======================================================================== */
 .main-container {
     display: flex;
-    height: calc(100vh - 116px);
+    height: 100%;
     position: relative;
     background-color: var(--el-bg-color-page);
 }

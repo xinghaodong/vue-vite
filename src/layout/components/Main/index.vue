@@ -76,9 +76,11 @@ defineExpose({
 
 <style scoped>
 .layout-main-container {
+    flex: 1;
+    min-height: 0;
+    height: auto;
     padding: 0 !important;
     background: var(--el-bg-color-page);
-    height: calc(100vh - 50px - 38px);
     overflow: hidden;
     position: relative;
     box-sizing: border-box;

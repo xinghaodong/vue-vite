@@ -19,6 +19,9 @@ export const defaultLayoutSettings = {
     // 0. 系统品牌主题颜色 (默认极客蓝)
     primaryColor: '#409EFF',
 
+    // 0.5 暗黑护眼调色预设: 'soft' (护眼柔和) | 'slate' (深海蓝灰) | 'oled' (极夜纯黑)
+    darkTone: 'soft',
+
     // 1. 核心布局架构: 'vertical' (纵向经典) | 'columns' (分栏双列) | 'horizontal' (横向通栏) | 'mixed' (综合混合)
     layoutMode: 'vertical',
     // 侧边栏折叠状态 (纵向/混合模式)
@@ -31,8 +34,14 @@ export const defaultLayoutSettings = {
     showBreadcrumbIcon: true,
     showTabs: true,
     showTabsIcon: true,
+    // 顶栏与标签栏毛玻璃通透效果
+    glassHeader: true,
+    // 侧边栏手风琴互斥展开
+    menuAccordion: false,
     // 标签页风格: 'card' (圆角卡片) | 'capsule' (胶囊) | 'plain' (极简无框)
     tabsStyle: 'card',
+    // 侧边栏菜单风格: 'capsule' (悬浮胶囊) | 'classic' (经典线条)
+    sidebarStyle: 'capsule',
 
     // 3. 路由页面转场动画: 'none' (无) | 'fade' (淡入淡出) | 'fade-transform' (缩放滑动)
     pageTransition: 'fade-transform',
@@ -118,6 +127,7 @@ export const useLayoutStore = defineStore('layout', {
                 const key = this.currentStorageKey;
                 const persistData = {
                     primaryColor: this.primaryColor,
+                    darkTone: this.darkTone,
                     layoutMode: this.layoutMode,
                     isCollapse: this.isCollapse,
                     isColumnsSubCollapse: this.isColumnsSubCollapse,
@@ -125,7 +135,10 @@ export const useLayoutStore = defineStore('layout', {
                     showBreadcrumbIcon: this.showBreadcrumbIcon,
                     showTabs: this.showTabs,
                     showTabsIcon: this.showTabsIcon,
+                    glassHeader: this.glassHeader,
+                    menuAccordion: this.menuAccordion,
                     tabsStyle: this.tabsStyle,
+                    sidebarStyle: this.sidebarStyle,
                     pageTransition: this.pageTransition,
                     componentSize: this.componentSize,
                 };
@@ -133,6 +146,33 @@ export const useLayoutStore = defineStore('layout', {
             } catch (e) {
                 console.warn('[LayoutStore] 持久化配置失败:', e);
             }
+        },
+
+        /**
+         * 同步视觉外观属性到 document.documentElement
+         */
+        syncVisualAttrsToDom() {
+            if (typeof document === 'undefined') return;
+            const rootEl = document.documentElement;
+            const tone = this.darkTone || defaultLayoutSettings.darkTone;
+            const sidebar = this.sidebarStyle || defaultLayoutSettings.sidebarStyle;
+
+            rootEl.setAttribute('data-dark-tone', tone);
+            rootEl.setAttribute('data-sidebar-style', sidebar);
+            rootEl.classList.toggle('app-glass-header', Boolean(this.glassHeader));
+        },
+
+        /**
+         * 设置暗黑模式色调预设并同步主色衍生色阶
+         * @param {'soft'|'slate'|'oled'} tone
+         */
+        setDarkTone(tone) {
+            if (!['soft', 'slate', 'oled'].includes(tone)) return;
+            this.darkTone = tone;
+            this.saveSettingsToStorage();
+            this.syncVisualAttrsToDom();
+            const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
+            applyThemeColor(this.primaryColor || defaultLayoutSettings.primaryColor, isDark, tone);
         },
 
         /**
@@ -144,7 +184,7 @@ export const useLayoutStore = defineStore('layout', {
             this.primaryColor = color;
             this.saveSettingsToStorage();
             const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
-            applyThemeColor(color, isDark);
+            applyThemeColor(color, isDark, this.darkTone || defaultLayoutSettings.darkTone);
         },
 
         /**
@@ -204,6 +244,7 @@ export const useLayoutStore = defineStore('layout', {
         updateSettings(partialSettings = {}) {
             Object.assign(this, partialSettings);
             this.saveSettingsToStorage();
+            this.syncVisualAttrsToDom();
         },
 
         /**
@@ -213,8 +254,13 @@ export const useLayoutStore = defineStore('layout', {
         initUserLayout(userId) {
             const userSettings = loadSettingsFromStorage(userId);
             Object.assign(this, userSettings);
+            this.syncVisualAttrsToDom();
             const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
-            applyThemeColor(this.primaryColor || defaultLayoutSettings.primaryColor, isDark);
+            applyThemeColor(
+                this.primaryColor || defaultLayoutSettings.primaryColor,
+                isDark,
+                this.darkTone || defaultLayoutSettings.darkTone
+            );
         },
 
         /**
@@ -228,8 +274,9 @@ export const useLayoutStore = defineStore('layout', {
 
             // 2. 覆盖回默认 State
             Object.assign(this, defaultLayoutSettings);
+            this.syncVisualAttrsToDom();
             const isDark = typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
-            applyThemeColor(defaultLayoutSettings.primaryColor, isDark);
+            applyThemeColor(defaultLayoutSettings.primaryColor, isDark, defaultLayoutSettings.darkTone);
         },
     },
 });

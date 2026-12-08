@@ -24,6 +24,7 @@
                 router
                 :default-active="activeMenu"
                 :collapse="isCollapse"
+                :unique-opened="layoutStore.menuAccordion"
                 :collapse-transition="false"
                 class="sidebar-menu-el"
                 @select="handleMenuSelect"
@@ -44,6 +45,7 @@ import { useRoute } from 'vue-router';
 import Logo from './Logo.vue';
 import SidebarItem from './SidebarItem.vue';
 import menuStore, { getRouteTabKey } from '@/stores/menu.js';
+import useLayoutStore from '@/stores/layout.js';
 
 const props = defineProps({
     isCollapse: {
@@ -58,6 +60,7 @@ const props = defineProps({
 
 const route = useRoute();
 const menuInfoStore = menuStore();
+const layoutStore = useLayoutStore();
 
 // 当前激活的菜单项 (普通菜单按 path 匹配，避免 ?query 导致侧边栏高亮丢失)
 const activeMenu = computed(() => {
@@ -113,14 +116,6 @@ const findNodeByUrl = (tree, targetUrl) => {
 .sidebar-menu-el {
     border-right: none !important;
     background: transparent;
-}
-
-/* 菜单项激活高亮风格 */
-:deep(.el-menu-item.is-active) {
-    background-color: var(--el-color-primary-light-9) !important;
-    color: var(--el-color-primary) !important;
-    font-weight: 600;
-    border-right: 3px solid var(--el-color-primary);
 }
 
 :deep(.el-menu-item:hover),

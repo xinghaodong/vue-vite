@@ -62,6 +62,6 @@ const hasChildren = computed(() => {
 .menu-title-text {
     font-size: 14px;
     font-weight: 500;
-    letter-spacing: 0.2px;
+    letter-spacing: 0.15px;
 }
 </style>

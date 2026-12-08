@@ -72,13 +72,20 @@ export const mixColor = (color1, color2, weight) => {
     return rgbToHex(r, g, b);
 };
 
+const DARK_BLEND_TARGETS = {
+    soft: '#1c1e22',
+    slate: '#162033',
+    oled: '#141414',
+};
+
 /**
  * 动态生成 Element Plus 主色及其全部衍生色阶变量字典
  * @param {string} primaryHex 主题主色 (如 #409EFF, #00B96B)
  * @param {boolean} isDark 是否处于暗黑模式
+ * @param {'soft'|'slate'|'oled'} [darkTone='soft'] 暗黑模式色调预设
  * @returns {Record<string, string>}
  */
-export const generateThemeColors = (primaryHex, isDark = false) => {
+export const generateThemeColors = (primaryHex, isDark = false, darkTone = 'soft') => {
     if (!primaryHex) return {};
     const baseColor = normalizeHex(primaryHex);
 
@@ -90,8 +97,8 @@ export const generateThemeColors = (primaryHex, isDark = false) => {
     colors['--el-color-primary-dark-2'] = mixColor(baseColor, '#000000', 0.2);
 
     // 2. 浅色色阶: light-1 至 light-9
-    // 在亮色模式下与白色混合；在暗黑模式下与暗夜底色 (#141414) 混合以避免惨白反光
-    const blendTarget = isDark ? '#141414' : '#ffffff';
+    // 亮色模式下与白色混合；暗黑模式下按所选暗黑色调基底混合，避免刺眼反光
+    const blendTarget = isDark ? (DARK_BLEND_TARGETS[darkTone] || DARK_BLEND_TARGETS.soft) : '#ffffff';
 
     for (let i = 1; i <= 9; i++) {
         colors[`--el-color-primary-light-${i}`] = mixColor(baseColor, blendTarget, i / 10);
@@ -104,10 +111,11 @@ export const generateThemeColors = (primaryHex, isDark = false) => {
  * 将生成的颜色变量直接写入 document.documentElement.style
  * @param {string} primaryHex
  * @param {boolean} isDark
+ * @param {'soft'|'slate'|'oled'} [darkTone='soft']
  */
-export const applyThemeColor = (primaryHex, isDark = false) => {
+export const applyThemeColor = (primaryHex, isDark = false, darkTone = 'soft') => {
     if (!primaryHex || typeof document === 'undefined') return;
-    const colors = generateThemeColors(primaryHex, isDark);
+    const colors = generateThemeColors(primaryHex, isDark, darkTone);
     const rootStyle = document.documentElement.style;
 
     Object.entries(colors).forEach(([key, val]) => {

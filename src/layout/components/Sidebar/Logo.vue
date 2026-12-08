@@ -9,16 +9,36 @@
   ========================================================================
 -->
 <template>
-    <div class="sidebar-logo-container" :class="{ collapse: isCollapse }">
+    <div class="sidebar-logo-container" :class="{ 'is-collapse': isCollapse }">
         <transition name="sidebar-logo-fade">
             <router-link v-if="isCollapse" key="collapse" class="sidebar-logo-link" to="/index">
                 <div class="logo-icon-box">
-                    <img src="/vite.svg" class="sidebar-logo-img" alt="Logo" />
+                    <svg class="sidebar-logo-svg" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                        <defs>
+                            <linearGradient id="brandGradCollapsed" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="var(--el-color-primary)" />
+                                <stop offset="100%" stop-color="var(--el-color-primary-light-3)" />
+                            </linearGradient>
+                        </defs>
+                        <rect x="2" y="2" width="28" height="28" rx="8" fill="url(#brandGradCollapsed)" />
+                        <path d="M16 8L23 12.2V19.8L16 24L9 19.8V12.2L16 8Z" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round" />
+                        <path d="M16 14.5L21 11.6M16 14.5L11 11.6M16 14.5V21" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
                 </div>
             </router-link>
             <router-link v-else key="expand" class="sidebar-logo-link" to="/index">
                 <div class="logo-icon-box">
-                    <img src="/vite.svg" class="sidebar-logo-img" alt="Logo" />
+                    <svg class="sidebar-logo-svg" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                        <defs>
+                            <linearGradient id="brandGradExpand" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+                                <stop offset="0%" stop-color="var(--el-color-primary)" />
+                                <stop offset="100%" stop-color="var(--el-color-primary-light-3)" />
+                            </linearGradient>
+                        </defs>
+                        <rect x="2" y="2" width="28" height="28" rx="8" fill="url(#brandGradExpand)" />
+                        <path d="M16 8L23 12.2V19.8L16 24L9 19.8V12.2L16 8Z" stroke="#FFFFFF" stroke-width="1.8" stroke-linejoin="round" />
+                        <path d="M16 14.5L21 11.6M16 14.5L11 11.6M16 14.5V21" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
                 </div>
                 <h1 class="sidebar-title">管理系统</h1>
             </router-link>
@@ -62,6 +82,11 @@ defineProps({
     box-sizing: border-box;
 }
 
+.sidebar-logo-container.is-collapse .sidebar-logo-link {
+    padding: 0;
+    gap: 0;
+}
+
 .logo-icon-box {
     display: flex;
     align-items: center;
@@ -73,15 +98,18 @@ defineProps({
     flex-shrink: 0;
 }
 
+.sidebar-logo-svg,
 .sidebar-logo-img {
-    width: 26px;
-    height: 26px;
+    width: 28px;
+    height: 28px;
     vertical-align: middle;
-    transition: transform 0.3s ease;
+    transition: transform 0.25s cubic-bezier(0.4, 0, 0.2, 1), filter 0.25s ease;
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.14));
 }
 
+.sidebar-logo-container:hover .sidebar-logo-svg,
 .sidebar-logo-container:hover .sidebar-logo-img {
-    transform: rotate(20deg);
+    transform: scale(1.06);
 }
 
 .sidebar-title {

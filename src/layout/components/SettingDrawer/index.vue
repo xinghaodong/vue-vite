@@ -18,7 +18,7 @@
         direction="rtl"
         :append-to-body="true"
         class="system-setting-drawer"
-        custom-class="system-setting-drawer"
+        modal-class="setting-drawer-overlay"
         :show-close="true"
     >
         <!-- 1. 自定义抽屉 Header -->
@@ -153,6 +153,64 @@
                 </div>
             </div>
 
+            <!-- 2.8 外观主题与暗黑护眼调色 -->
+            <div class="setting-block">
+                <div class="block-title-row">
+                    <span class="block-title">外观与暗黑护眼</span>
+                    <span v-if="!isDark" class="block-hint">暗黑模式生效</span>
+                    <span v-else class="block-tag">{{ currentDarkToneLabel }}</span>
+                </div>
+
+                <div class="card-group-panel controls-group">
+                    <!-- 亮色 / 暗黑切换（触发 View Transitions 扩散特效） -->
+                    <div class="theme-mode-switch-grid">
+                        <div
+                            class="theme-mode-pill"
+                            :class="{ 'is-active': !isDark }"
+                            @click="handleSwitchAppearance(false, $event)"
+                        >
+                            <el-icon :size="14"><Sunny /></el-icon>
+                            <span>明亮白昼</span>
+                        </div>
+                        <div
+                            class="theme-mode-pill"
+                            :class="{ 'is-active': isDark }"
+                            @click="handleSwitchAppearance(true, $event)"
+                        >
+                            <el-icon :size="14"><Moon /></el-icon>
+                            <span>暗夜护眼</span>
+                        </div>
+                    </div>
+
+                    <div class="group-divider"></div>
+
+                    <!-- 暗黑护眼调色预设 -->
+                    <div class="segmented-control-item">
+                        <div class="segmented-label-row">
+                            <div class="row-left">
+                                <el-icon class="row-icon"><Brush /></el-icon>
+                                <span class="row-label">暗黑调色质感</span>
+                            </div>
+                        </div>
+                        <div class="dark-tone-grid">
+                            <div
+                                v-for="tone in darkToneOptions"
+                                :key="tone.value"
+                                class="dark-tone-card"
+                                :class="{ 'is-active': layoutStore.darkTone === tone.value }"
+                                @click="layoutStore.setDarkTone(tone.value)"
+                            >
+                                <div class="tone-swatch-pair">
+                                    <span class="swatch-bg" :style="{ backgroundColor: tone.pageBg }"></span>
+                                    <span class="swatch-card" :style="{ backgroundColor: tone.cardBg }"></span>
+                                </div>
+                                <span class="tone-label">{{ tone.label }}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             <!-- 3. 界面功能开关组 (iOS/macOS 圆角卡片面板) -->
             <div class="setting-block">
                 <div class="block-title-row">
@@ -229,6 +287,33 @@
                             />
                         </div>
                     </transition>
+
+                    <!-- 通透毛玻璃顶栏 -->
+                    <div class="setting-row">
+                        <div class="row-left">
+                            <el-icon class="row-icon"><Grid /></el-icon>
+                            <span class="row-label">通透毛玻璃顶栏</span>
+                        </div>
+                        <el-switch
+                            :model-value="layoutStore.glassHeader"
+                            size="small"
+                            @update:model-value="(val) => layoutStore.updateSettings({ glassHeader: val })"
+                        />
+                    </div>
+
+                    <!-- 侧边栏手风琴互斥展开 -->
+                    <div class="setting-row">
+                        <div class="row-left">
+                            <el-icon class="row-icon"><Operation /></el-icon>
+                            <span class="row-label">侧边栏手风琴</span>
+                        </div>
+                        <el-switch
+                            :model-value="layoutStore.menuAccordion"
+                            :disabled="layoutStore.layoutMode === 'horizontal'"
+                            size="small"
+                            @update:model-value="(val) => layoutStore.updateSettings({ menuAccordion: val })"
+                        />
+                    </div>
                 </div>
             </div>
 
@@ -239,6 +324,26 @@
                 </div>
 
                 <div class="card-group-panel controls-group">
+                    <!-- 侧边栏菜单风格 -->
+                    <div class="segmented-control-item">
+                        <div class="segmented-label-row">
+                            <div class="row-left">
+                                <el-icon class="row-icon"><List /></el-icon>
+                                <span class="row-label">侧边栏菜单风格</span>
+                            </div>
+                        </div>
+                        <el-segmented
+                            v-model="layoutStore.sidebarStyle"
+                            :options="sidebarStyleOptions"
+                            block
+                            size="small"
+                            class="custom-segmented"
+                            @change="(val) => layoutStore.updateSettings({ sidebarStyle: val })"
+                        />
+                    </div>
+
+                    <div class="group-divider"></div>
+
                     <!-- 标签页风格 -->
                     <div class="segmented-control-item">
                         <div class="segmented-label-row">
@@ -336,11 +441,43 @@ import {
     Management,
     MagicStick,
     SetUp,
+    Sunny,
+    Moon,
+    Brush,
+    Grid,
+    Operation,
+    List,
 } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import useLayoutStore from '@/stores/layout.js';
+import useUserInfoStore from '@/stores/user.js';
+import { useTheme } from '@/composables/useTheme.js';
 
 const layoutStore = useLayoutStore();
+const userStore = useUserInfoStore();
+const { isDark, toggleTheme } = useTheme();
+
+// 暗黑护眼调色板选项
+const darkToneOptions = [
+    { label: '护眼柔和', value: 'soft', pageBg: '#15171a', cardBg: '#22252a' },
+    { label: '深海蓝灰', value: 'slate', pageBg: '#0f172a', cardBg: '#1c283d' },
+    { label: '极夜纯黑', value: 'oled', pageBg: '#0a0a0a', cardBg: '#1d1e1f' },
+];
+
+const currentDarkToneLabel = computed(() => {
+    return darkToneOptions.find((t) => t.value === layoutStore.darkTone)?.label || '护眼柔和';
+});
+
+const handleSwitchAppearance = (targetDark, event) => {
+    if (isDark.value === targetDark) return;
+    toggleTheme(event, userStore.userInfo);
+};
+
+// 侧边栏菜单风格分段选项
+const sidebarStyleOptions = [
+    { label: '悬浮胶囊', value: 'capsule' },
+    { label: '经典线条', value: 'classic' },
+];
 
 // 标签页风格分段选项
 const tabsStyleOptions = [
@@ -851,5 +988,104 @@ const handleReset = () => {
 .color-check-icon {
     color: #ffffff;
     filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+}
+
+/* 8. 外观模式切换与暗黑护眼调色盘 */
+.block-hint {
+    font-size: 11px;
+    color: var(--el-text-color-secondary);
+    background: var(--el-fill-color);
+    padding: 2px 7px;
+    border-radius: 4px;
+}
+
+.theme-mode-switch-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+}
+
+.theme-mode-pill {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    color: var(--el-text-color-regular);
+    background: var(--el-fill-color-light);
+    border: 1px solid var(--el-border-color-lighter);
+    transition: all 0.2s ease;
+}
+
+.theme-mode-pill:hover {
+    color: var(--el-color-primary);
+    border-color: var(--el-color-primary-light-7);
+}
+
+.theme-mode-pill.is-active {
+    color: var(--el-color-primary);
+    background: var(--el-color-primary-light-9);
+    border-color: var(--el-color-primary);
+    font-weight: 600;
+}
+
+.dark-tone-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+
+.dark-tone-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 6px;
+    border-radius: 8px;
+    cursor: pointer;
+    background: var(--el-fill-color-light);
+    border: 1px solid var(--el-border-color-lighter);
+    transition: all 0.2s ease;
+}
+
+.dark-tone-card:hover {
+    border-color: var(--el-border-color);
+    transform: translateY(-1px);
+}
+
+.dark-tone-card.is-active {
+    border-color: var(--el-color-primary);
+    background: var(--el-color-primary-light-9);
+}
+
+.tone-swatch-pair {
+    display: flex;
+    align-items: center;
+    width: 36px;
+    height: 18px;
+    border-radius: 5px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.swatch-bg,
+.swatch-card {
+    flex: 1;
+    height: 100%;
+}
+
+.tone-label {
+    font-size: 11px;
+    color: var(--el-text-color-regular);
+    font-weight: 500;
+}
+
+.dark-tone-card.is-active .tone-label {
+    color: var(--el-color-primary);
+    font-weight: 600;
 }
 </style>

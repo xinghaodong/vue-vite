@@ -103,6 +103,10 @@ html.light {
 
     /* 聊天与输入框填充 */
     --container-secondary-fill: #f7f8fc;
+
+    /* 顶栏与标签栏毛玻璃 Token */
+    --app-glass-bg: rgba(255, 255, 255, 0.78);
+    --app-glass-tabs-bg: rgba(250, 251, 253, 0.76);
 }
 
 /* 2. 暗黑模式变量 (Dark Mode - Vercel / Apple 纯正中性炭黑流派，零杂色高对比) */
@@ -168,6 +172,110 @@ html.dark {
 
     /* 聊天与输入框填充 */
     --container-secondary-fill: #181818;
+
+    /* 顶栏与标签栏毛玻璃 Token (极夜纯黑兜底) */
+    --app-glass-bg: rgba(20, 20, 20, 0.76);
+    --app-glass-tabs-bg: rgba(17, 17, 17, 0.72);
+}
+
+/* 2.1 护眼柔和暗黑 (默认推荐: 低眩光炭灰底 + 温和中性字色 + 轻透边框) */
+html.dark[data-dark-tone='soft'] {
+    --el-bg-color-page: #15171a;
+    --el-bg-color: #1c1e22;
+    --el-bg-color-overlay: #24272c;
+
+    --el-text-color-primary: #dce1ea;
+    --el-text-color-regular: #b8c0cc;
+    --el-text-color-secondary: #8b94a3;
+    --el-text-color-placeholder: #626b79;
+
+    --el-border-color-extra-light: rgba(255, 255, 255, 0.05);
+    --el-border-color-lighter: rgba(255, 255, 255, 0.08);
+    --el-border-color-light: rgba(255, 255, 255, 0.11);
+    --el-border-color: rgba(255, 255, 255, 0.15);
+
+    --el-fill-color-blank: #1c1e22;
+    --el-fill-color-darker: #17191c;
+    --el-fill-color-dark: #202227;
+    --el-fill-color: #262930;
+    --el-fill-color-light: #2c3038;
+    --el-fill-color-lighter: #32363f;
+    --el-fill-color-extra-light: #22252a;
+    --el-mask-color: rgba(21, 23, 26, 0.72);
+
+    --app-card-bg: #22252a;
+    --app-card-border: rgba(255, 255, 255, 0.08);
+    --app-text-main: #dce1ea;
+    --app-text-muted: #8b94a3;
+    --app-box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+
+    --app-ai-card-bg: linear-gradient(135deg, #21242b 0%, #1b1d23 100%);
+    --app-ai-card-border: rgba(167, 139, 250, 0.22);
+    --app-ai-role-bg: #2a2e38;
+    --app-ai-role-text: #d4d8e2;
+    --app-ai-box-bg: #23262d;
+    --app-ai-box-border: rgba(255, 255, 255, 0.08);
+    --app-ai-box-text: #d6dce6;
+    --app-ai-item-bg: #1e2127;
+    --app-ai-item-text: #e2e7f0;
+
+    --app-timeline-item-bg: #23262c;
+    --app-timeline-item-border: rgba(255, 255, 255, 0.08);
+    --app-timeline-comment-bg: rgba(28, 30, 34, 0.75);
+    --container-secondary-fill: #202328;
+
+    --app-glass-bg: rgba(28, 30, 34, 0.76);
+    --app-glass-tabs-bg: rgba(24, 26, 30, 0.72);
+}
+
+/* 2.2 深海蓝灰暗黑 (Tailwind Slate 风格: 沉稳科研工作台质感) */
+html.dark[data-dark-tone='slate'] {
+    --el-bg-color-page: #0f172a;
+    --el-bg-color: #162033;
+    --el-bg-color-overlay: #1e293b;
+
+    --el-text-color-primary: #e2e8f0;
+    --el-text-color-regular: #b8c4d4;
+    --el-text-color-secondary: #8999ae;
+    --el-text-color-placeholder: #64748b;
+
+    --el-border-color-extra-light: rgba(148, 163, 184, 0.09);
+    --el-border-color-lighter: rgba(148, 163, 184, 0.14);
+    --el-border-color-light: rgba(148, 163, 184, 0.18);
+    --el-border-color: rgba(148, 163, 184, 0.24);
+
+    --el-fill-color-blank: #162033;
+    --el-fill-color-darker: #11192a;
+    --el-fill-color-dark: #1a263b;
+    --el-fill-color: #1e2c44;
+    --el-fill-color-light: #25344f;
+    --el-fill-color-lighter: #2b3c5a;
+    --el-fill-color-extra-light: #1a2438;
+    --el-mask-color: rgba(15, 23, 42, 0.72);
+
+    --app-card-bg: #1c283d;
+    --app-card-border: rgba(148, 163, 184, 0.15);
+    --app-text-main: #e2e8f0;
+    --app-text-muted: #8999ae;
+    --app-box-shadow: 0 2px 12px rgba(2, 6, 23, 0.36);
+
+    --app-ai-card-bg: linear-gradient(135deg, #1b273e 0%, #141d30 100%);
+    --app-ai-card-border: rgba(148, 163, 184, 0.22);
+    --app-ai-role-bg: #23324d;
+    --app-ai-role-text: #cbd5e1;
+    --app-ai-box-bg: #1a263b;
+    --app-ai-box-border: rgba(148, 163, 184, 0.14);
+    --app-ai-box-text: #d6e0ec;
+    --app-ai-item-bg: #172135;
+    --app-ai-item-text: #e2e8f0;
+
+    --app-timeline-item-bg: #1e293b;
+    --app-timeline-item-border: rgba(148, 163, 184, 0.16);
+    --app-timeline-comment-bg: rgba(22, 32, 51, 0.75);
+    --container-secondary-fill: #192438;
+
+    --app-glass-bg: rgba(22, 32, 51, 0.76);
+    --app-glass-tabs-bg: rgba(19, 28, 46, 0.72);
 }
 
 /* ========================================================================
@@ -217,4 +325,193 @@ html.dark .lf-grid svg path {
     height: auto !important;
     padding: 2px 4px !important;
     line-height: 1.5 !important;
+}
+
+/* ========================================================================
+ * 5. 通透毛玻璃顶栏与多标签栏 (仅在非画布内容区的导航栏开启磨砂透视)
+ * ======================================================================== */
+html.app-glass-header .layout-header-container,
+html.app-glass-header .layout-horizontal-header,
+html.app-glass-header .layout-mixed-header {
+    background: var(--app-glass-bg) !important;
+    backdrop-filter: saturate(180%) blur(12px);
+    -webkit-backdrop-filter: saturate(180%) blur(12px);
+}
+
+html.app-glass-header .layout-tabs-container {
+    background: var(--app-glass-tabs-bg) !important;
+    backdrop-filter: saturate(160%) blur(10px);
+    -webkit-backdrop-filter: saturate(160%) blur(10px);
+}
+
+html.app-glass-header .layout-horizontal-header .sidebar-logo-container,
+html.app-glass-header .layout-mixed-header .sidebar-logo-container {
+    background: transparent !important;
+    border-bottom: none !important;
+}
+
+/* ========================================================================
+ * 6. 侧边栏导航菜单视觉风格 (悬浮圆角胶囊 vs 经典右竖条)
+ *    注意：胶囊间距使用透明 border + background-clip: padding-box，
+ *    禁止使用垂直 margin，以彻底避免与 el-collapse-transition 发生 Margin Collapse 跳动回弹。
+ * ======================================================================== */
+html[data-sidebar-style='capsule'] .sidebar-menu-el:not(.el-menu--collapse),
+html[data-sidebar-style='capsule'] .columns-sub-menu:not(.el-menu--collapse),
+html[data-sidebar-style='capsule'] .mixed-el-menu:not(.el-menu--collapse) {
+    --el-menu-item-height: 42px;
+    --el-menu-sub-item-height: 38px;
+    --el-menu-base-level-padding: 14px;
+    --el-menu-level-padding: 16px;
+    --el-menu-icon-width: 18px;
+}
+
+html[data-sidebar-style='classic'] .sidebar-menu-el:not(.el-menu--collapse),
+html[data-sidebar-style='classic'] .columns-sub-menu:not(.el-menu--collapse),
+html[data-sidebar-style='classic'] .mixed-el-menu:not(.el-menu--collapse) {
+    --el-menu-item-height: 44px;
+    --el-menu-sub-item-height: 40px;
+    --el-menu-base-level-padding: 16px;
+    --el-menu-level-padding: 18px;
+    --el-menu-icon-width: 18px;
+}
+
+/* 折叠态统一撑满 64px 侧栏宽度并居中图标（避免自定义缩进变量缩小 .el-menu--collapse 自身宽度） */
+.sidebar-menu-el.el-menu--collapse,
+.columns-sub-menu.el-menu--collapse,
+.mixed-el-menu.el-menu--collapse {
+    width: 100% !important;
+    --el-menu-item-height: 42px;
+}
+
+.sidebar-menu-el.el-menu--collapse .el-icon:not(.el-sub-menu__icon-arrow),
+.columns-sub-menu.el-menu--collapse .el-icon:not(.el-sub-menu__icon-arrow),
+.mixed-el-menu.el-menu--collapse .el-icon:not(.el-sub-menu__icon-arrow) {
+    margin: 0 !important;
+    font-size: 20px;
+}
+
+html[data-sidebar-style='classic'] .sidebar-menu-el.el-menu--collapse .el-menu-item,
+html[data-sidebar-style='classic'] .sidebar-menu-el.el-menu--collapse .el-sub-menu__title,
+html[data-sidebar-style='classic'] .sidebar-menu-el.el-menu--collapse .el-menu-tooltip__trigger,
+html[data-sidebar-style='classic'] .columns-sub-menu.el-menu--collapse .el-menu-item,
+html[data-sidebar-style='classic'] .columns-sub-menu.el-menu--collapse .el-sub-menu__title,
+html[data-sidebar-style='classic'] .columns-sub-menu.el-menu--collapse .el-menu-tooltip__trigger,
+html[data-sidebar-style='classic'] .mixed-el-menu.el-menu--collapse .el-menu-item,
+html[data-sidebar-style='classic'] .mixed-el-menu.el-menu--collapse .el-sub-menu__title,
+html[data-sidebar-style='classic'] .mixed-el-menu.el-menu--collapse .el-menu-tooltip__trigger {
+    padding: 0 !important;
+    justify-content: center;
+}
+
+html[data-sidebar-style='capsule'] .sidebar-menu-el:not(.el-menu--collapse) .el-menu-item,
+html[data-sidebar-style='capsule'] .sidebar-menu-el:not(.el-menu--collapse) .el-sub-menu__title,
+html[data-sidebar-style='capsule'] .columns-sub-menu:not(.el-menu--collapse) .el-menu-item,
+html[data-sidebar-style='capsule'] .columns-sub-menu:not(.el-menu--collapse) .el-sub-menu__title,
+html[data-sidebar-style='capsule'] .mixed-el-menu:not(.el-menu--collapse) .el-menu-item,
+html[data-sidebar-style='capsule'] .mixed-el-menu:not(.el-menu--collapse) .el-sub-menu__title {
+    margin: 0 6px;
+    border: 2px solid transparent;
+    border-radius: 10px;
+    background-clip: padding-box !important;
+    box-sizing: border-box;
+    height: 42px;
+    line-height: 38px;
+    padding-right: 12px !important;
+}
+
+html[data-sidebar-style='capsule'] .sidebar-menu-el:not(.el-menu--collapse) .el-sub-menu__title,
+html[data-sidebar-style='capsule'] .columns-sub-menu:not(.el-menu--collapse) .el-sub-menu__title,
+html[data-sidebar-style='capsule'] .mixed-el-menu:not(.el-menu--collapse) .el-sub-menu__title {
+    padding-right: 28px !important;
+}
+
+html[data-sidebar-style='capsule'] .sidebar-menu-el:not(.el-menu--collapse) .el-sub-menu__icon-arrow,
+html[data-sidebar-style='capsule'] .columns-sub-menu:not(.el-menu--collapse) .el-sub-menu__icon-arrow,
+html[data-sidebar-style='capsule'] .mixed-el-menu:not(.el-menu--collapse) .el-sub-menu__icon-arrow {
+    right: 12px !important;
+}
+
+.sidebar-menu-el:not(.el-menu--collapse) .el-icon:not(.el-sub-menu__icon-arrow),
+.columns-sub-menu:not(.el-menu--collapse) .el-icon:not(.el-sub-menu__icon-arrow),
+.mixed-el-menu:not(.el-menu--collapse) .el-icon:not(.el-sub-menu__icon-arrow) {
+    font-size: 18px;
+    margin-right: 8px;
+}
+
+.sidebar-menu-el:not(.el-menu--collapse) .menu-title-text,
+.columns-sub-menu:not(.el-menu--collapse) .menu-title-text,
+.mixed-el-menu:not(.el-menu--collapse) .menu-title-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+html[data-sidebar-style='capsule'] .sidebar-menu-el:not(.el-menu--collapse) .el-menu--inline .el-menu-item,
+html[data-sidebar-style='capsule'] .sidebar-menu-el:not(.el-menu--collapse) .el-menu--inline .el-sub-menu__title,
+html[data-sidebar-style='capsule'] .columns-sub-menu:not(.el-menu--collapse) .el-menu--inline .el-menu-item,
+html[data-sidebar-style='capsule'] .columns-sub-menu:not(.el-menu--collapse) .el-menu--inline .el-sub-menu__title,
+html[data-sidebar-style='capsule'] .mixed-el-menu:not(.el-menu--collapse) .el-menu--inline .el-menu-item,
+html[data-sidebar-style='capsule'] .mixed-el-menu:not(.el-menu--collapse) .el-menu--inline .el-sub-menu__title {
+    height: 38px;
+    line-height: 34px;
+}
+
+html[data-sidebar-style='capsule'] .sidebar-menu-el.el-menu--collapse .el-menu-item,
+html[data-sidebar-style='capsule'] .sidebar-menu-el.el-menu--collapse .el-sub-menu__title,
+html[data-sidebar-style='capsule'] .columns-sub-menu.el-menu--collapse .el-menu-item,
+html[data-sidebar-style='capsule'] .columns-sub-menu.el-menu--collapse .el-sub-menu__title,
+html[data-sidebar-style='capsule'] .mixed-el-menu.el-menu--collapse .el-menu-item,
+html[data-sidebar-style='capsule'] .mixed-el-menu.el-menu--collapse .el-sub-menu__title {
+    margin: 0 6px;
+    width: calc(100% - 12px);
+    border: 2px solid transparent;
+    border-radius: 10px;
+    background-clip: padding-box !important;
+    box-sizing: border-box;
+    padding: 0 !important;
+    justify-content: center;
+}
+
+html[data-sidebar-style='capsule'] .sidebar-menu-el.el-menu--collapse .el-menu-tooltip__trigger,
+html[data-sidebar-style='capsule'] .columns-sub-menu.el-menu--collapse .el-menu-tooltip__trigger,
+html[data-sidebar-style='capsule'] .mixed-el-menu.el-menu--collapse .el-menu-tooltip__trigger {
+    padding: 0 !important;
+    justify-content: center;
+}
+
+html[data-sidebar-style='capsule'] .sidebar-menu-el .el-menu-item.is-active,
+html[data-sidebar-style='capsule'] .columns-sub-menu .el-menu-item.is-active,
+html[data-sidebar-style='capsule'] .mixed-el-menu .el-menu-item.is-active {
+    background-color: var(--el-color-primary-light-9) !important;
+    color: var(--el-color-primary) !important;
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px var(--el-color-primary-light-8);
+}
+
+html[data-sidebar-style='classic'] .sidebar-menu-el .el-menu-item.is-active,
+html[data-sidebar-style='classic'] .columns-sub-menu .el-menu-item.is-active,
+html[data-sidebar-style='classic'] .mixed-el-menu .el-menu-item.is-active {
+    background-color: var(--el-color-primary-light-9) !important;
+    color: var(--el-color-primary) !important;
+    font-weight: 600;
+    border-right: 3px solid var(--el-color-primary);
+}
+
+html[data-sidebar-style='capsule'] .sidebar-menu-el .el-menu-item:hover,
+html[data-sidebar-style='capsule'] .sidebar-menu-el .el-sub-menu__title:hover,
+html[data-sidebar-style='capsule'] .columns-sub-menu .el-menu-item:hover,
+html[data-sidebar-style='capsule'] .columns-sub-menu .el-sub-menu__title:hover,
+html[data-sidebar-style='capsule'] .mixed-el-menu .el-menu-item:hover,
+html[data-sidebar-style='capsule'] .mixed-el-menu .el-sub-menu__title:hover {
+    background-color: var(--el-fill-color-light) !important;
+}
+
+/* ========================================================================
+ * 7. 系统偏好设置抽屉：轻量化遮罩，确保左侧配置改动所见即所得
+ * ======================================================================== */
+.setting-drawer-overlay {
+    background-color: rgba(0, 0, 0, 0.16) !important;
+    backdrop-filter: blur(1px);
 }

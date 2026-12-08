@@ -67,8 +67,8 @@
                 </div>
             </div>
 
-            <div class="section-content canvas-scroll" style="overflow: hidden">
-                <div class="form-canvas" style="height: calc(100vh - 171px); overflow: auto">
+            <div class="section-content canvas-scroll" style="padding-bottom: 0px;">
+                <div class="form-canvas">
                     <el-form :label-position="formConfig.labelPosition" :size="formConfig.size" :label-width="formConfig.labelWidth + 'px'" style="padding: 12px">
                         <draggable
                             v-model="formItems"
@@ -887,7 +887,7 @@ const handleResetPreview = () => {
  * ======================================================================== */
 .form-design-container {
     display: flex;
-    height: calc(100vh - 108px);
+    height: 100%;
     overflow: hidden;
     border: 1px solid var(--el-border-color-lighter);
     background-color: var(--el-bg-color-page);
@@ -969,15 +969,19 @@ const handleResetPreview = () => {
 
 .canvas-scroll {
     flex: 1;
-    overflow-y: auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
     padding: 16px;
 }
 
 .form-canvas {
+    flex: 1;
+    min-height: 0;
+    height: 100%;
+    overflow: auto;
     background: var(--el-bg-color);
-    min-height: calc(100vh - 204px);
-    border: 1px solid var(--el-border-color-lighter);
-    border-radius: 8px;
     transition:
         background-color 0.3s ease,
         border-color 0.3s ease;

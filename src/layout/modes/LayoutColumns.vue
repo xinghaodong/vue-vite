@@ -48,6 +48,7 @@
                     router
                     :default-active="activeSubMenu"
                     :collapse="isColumnsSubCollapse"
+                    :unique-opened="layoutStore.menuAccordion"
                     :collapse-transition="false"
                     class="columns-sub-menu"
                     @select="handleMenuSelect"

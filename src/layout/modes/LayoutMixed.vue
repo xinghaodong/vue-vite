@@ -69,6 +69,7 @@
                         router
                         :default-active="activeSubMenu"
                         :collapse="isCollapse"
+                        :unique-opened="layoutStore.menuAccordion"
                         :collapse-transition="false"
                         class="mixed-el-menu"
                         @select="handleMenuSelect"
