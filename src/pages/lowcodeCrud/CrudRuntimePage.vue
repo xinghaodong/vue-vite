@@ -308,21 +308,33 @@ const compiled = computed(() => {
     const base = compileCrudModule(pageMeta.value, {
         remoteOptionsMap: remoteOptionsMap.value,
     });
-    if (boundWorkflows.value.length > 0 && Array.isArray(base.columns)) {
+    if (Array.isArray(base.columns)) {
         const cols = [...base.columns];
         const opIdx = cols.findIndex(c => c?.prop === 'operation');
-        const approvalStatusCol = {
-            prop: 'approvalStatus',
-            label: '审批状态',
-            width: 125,
-            align: 'center',
-            showOverflowTooltip: false,
-        };
+        const hasWorkflow = boundWorkflows.value.length > 0;
+        const minOperationWidth = hasWorkflow ? 320 : 220;
+
         if (opIdx >= 0) {
-            cols[opIdx] = { ...cols[opIdx], width: Math.max(Number(cols[opIdx].width) || 180, 250) };
-            cols.splice(opIdx, 0, approvalStatusCol);
-        } else {
-            cols.push(approvalStatusCol);
+            cols[opIdx] = {
+                ...cols[opIdx],
+                width: Math.max(Number(cols[opIdx].width) || 0, minOperationWidth),
+                showOverflowTooltip: false,
+            };
+        }
+
+        if (hasWorkflow) {
+            const approvalStatusCol = {
+                prop: 'approvalStatus',
+                label: '审批状态',
+                width: 125,
+                align: 'center',
+                showOverflowTooltip: false,
+            };
+            if (opIdx >= 0) {
+                cols.splice(opIdx, 0, approvalStatusCol);
+            } else {
+                cols.push(approvalStatusCol);
+            }
         }
         base.columns = cols;
     }

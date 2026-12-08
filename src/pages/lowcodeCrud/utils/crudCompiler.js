@@ -266,10 +266,6 @@ export function compileTableColumns(fieldsIr = [], tableConfig = {}, options = {
             col.stripHtml = true;
         }
 
-        if (field.width) {
-            col.width = field.width;
-        }
-
         if (enumOptions.length > 0) {
             col.enum = enumOptions;
             col.align = 'center';
@@ -295,9 +291,10 @@ export function compileTableColumns(fieldsIr = [], tableConfig = {}, options = {
         cols.push({
             prop: 'operation',
             label: '操作',
-            width: tableConfig?.operationWidth || 160,
+            width: Math.max(Number(tableConfig?.operationWidth) || 0, 220),
             fixed: 'right',
             align: 'center',
+            showOverflowTooltip: false,
         });
     }
 

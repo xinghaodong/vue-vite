@@ -38,23 +38,27 @@
                         {{ row.status == 2 ? '启用' : '禁用' }}
                     </el-button>
                     <el-button type="primary" link @click="handlePreview(row)">预览</el-button>
-                    <el-button
-                        v-if="row.status == 1"
-                        type="success"
-                        link
-                        @click="row.crudPageCode ? goRuntimePage(row) : handlePreview(row, 1)"
-                    >
-                        {{ row.crudPageCode ? '进入台账' : '发起' }}
-                    </el-button>
-                    <el-button
-                        link
-                        :type="row.menuPublished ? 'info' : 'warning'"
-                        :disabled="Boolean(row.menuPublished)"
-                        :title="row.menuPublished ? '已发布到系统菜单，如需修改权限请前往菜单资源管理' : '转为业务台账并发布菜单'"
-                        @click="handlePublishMenu(row)"
-                    >
-                        {{ row.menuPublished ? '已发菜单' : '发布菜单' }}
-                    </el-button>
+                    <span class="op-slot-mode">
+                        <el-button
+                            v-if="row.status == 1"
+                            type="success"
+                            link
+                            @click="row.crudPageCode ? goRuntimePage(row) : handlePreview(row, 1)"
+                        >
+                            {{ row.crudPageCode ? '进入台账' : '发起' }}
+                        </el-button>
+                    </span>
+                    <span class="op-slot-publish">
+                        <el-button
+                            link
+                            :type="row.menuPublished ? 'info' : 'warning'"
+                            :disabled="Boolean(row.menuPublished)"
+                            :title="row.menuPublished ? '已发布到系统菜单，如需修改权限请前往菜单资源管理' : '转为业务台账并发布菜单'"
+                            @click="handlePublishMenu(row)"
+                        >
+                            {{ row.menuPublished ? '已发菜单' : '发布菜单' }}
+                        </el-button>
+                    </span>
                     <el-button type="primary" link @click="govueFlow(row)">编辑</el-button>
                     <el-button type="danger" link @click="handleDelete(row)">删除</el-button>
                 </div>
@@ -216,7 +220,7 @@ const columns = [
             },
         },
     },
-    { prop: 'operation', label: '操作', width: 320, fixed: 'right', align: 'center', showOverflowTooltip: false },
+    { prop: 'operation', label: '操作', width: 340, fixed: 'right', align: 'center', showOverflowTooltip: false },
 ];
 
 // ProTable 数据请求驱动适配 (直接解构透传，零冗余空值清洗)
@@ -407,12 +411,31 @@ const handleDelete = async row => {
     font-weight: 600;
 }
 .form-op-actions {
-    display: inline-flex;
+    display: flex;
+    width: 100%;
     align-items: center;
-    justify-content: center;
-    gap: 8px;
+    justify-content: flex-start;
+    gap: 10px;
+    white-space: nowrap;
 }
 .form-op-actions :deep(.el-button + .el-button) {
     margin-left: 0;
+}
+.form-op-actions .op-slot-mode {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-width: 60px;
+    flex-shrink: 0;
+}
+.form-op-actions .op-slot-publish {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    min-width: 60px;
+    flex-shrink: 0;
+}
+.form-op-actions :deep(.el-button) {
+    flex-shrink: 0;
 }
 </style>

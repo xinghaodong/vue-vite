@@ -644,7 +644,6 @@ onActivated(() => {
 }
 
 .dashboard-inner {
-    padding: 8px 8px 24px;
     display: flex;
     flex-direction: column;
     gap: 16px;
