@@ -87,6 +87,11 @@
                     日志
                 </el-button>
 
+                <!-- 查看参数快照 -->
+                <el-button link type="info" @click="openOptionsSnapshotDialog(row)">
+                    参数
+                </el-button>
+
                 <!-- 中止任务 -->
                 <el-button
                     v-if="isWorking(row.status)"
@@ -113,13 +118,13 @@
             v-model="createDialogVisible"
             title="新建航拍实景三维建模任务"
             sub-title="上传航拍相片压缩包并一键提交至三维重建集群"
-            width="640px"
+            width="780px"
             confirm-text="提交并启动建模"
             :confirm-loading="submitting"
             :destroy-on-close="true"
             @confirm="submitCreateTask"
         >
-            <el-form label-width="120px" :model="form">
+            <el-form label-width="124px" :model="form">
                 <el-form-item label="任务名称" required>
                     <el-input v-model="form.name" placeholder="请输入任务名称，例如: 2026东区巡检自动化建模" clearable />
                 </el-form-item>
@@ -128,20 +133,161 @@
                     <el-input v-model="form.flightId" placeholder="可选，输入架次编号用于台账关联" clearable />
                 </el-form-item>
 
-                <el-form-item label="重建精度">
-                    <el-select v-model="form.quality" class="w-full">
-                        <el-option label="极速预览 (low - 算力开销小，外业快速出实体成果)" value="low" />
-                        <el-option label="极低初筛 (lowest - 极低显存/算力，适合低配集显电脑)" value="lowest" />
-                        <el-option label="标准精细 (medium - 网格更密、细节丰富，适合正式归档)" value="medium" />
-                    </el-select>
-                    <div style="font-size: 12px; color: var(--el-text-color-secondary); margin-top: 4px; line-height: 1.4;">
-                        说明：输出成果为 Cesium 3D Tiles 实景三维实体网格（带航拍纹理贴图），精度模式决定特征点提取密度与几何细化程度。
+                <el-form-item label="快捷建模方案">
+                    <el-radio-group v-model="form.presetKey" @change="applyPreset">
+                        <el-radio-button value="fast">极速预览</el-radio-button>
+                        <el-radio-button value="standard">标准三维 (推荐)</el-radio-button>
+                        <el-radio-button value="full">全成果高精度 (3D+正射+DEM)</el-radio-button>
+                    </el-radio-group>
+                    <div class="form-hint-text">
+                        选择方案会自动联动下方的特征精度、点云密度、网格细节与正射开关，也可在高级参数里自由微调。
                     </div>
                 </el-form-item>
 
-                <el-form-item label="数字高程 (DEM)">
-                    <el-switch v-model="form.withDem" active-text="同时生成 DSM/DTM 栅格高程" />
+                <el-form-item label="特征提取精度">
+                    <el-select v-model="form.quality" class="w-full" @change="handleBasicQualityChange">
+                        <el-option label="极低初筛 (lowest - 极低显存/算力，适合快速试跑)" value="lowest" />
+                        <el-option label="极速预览 (low - 算力开销小，外业快速出实体成果)" value="low" />
+                        <el-option label="标准精细 (medium - 细节较丰富，推荐日常建模)" value="medium" />
+                        <el-option label="高精重建 (high - 高密特征匹配，适合正式归档)" value="high" />
+                    </el-select>
                 </el-form-item>
+
+                <el-form-item label="常用成果开关">
+                    <div class="quick-switch-row">
+                        <el-switch
+                            v-model="form.withDem"
+                            active-text="生成 DSM/DTM 高程"
+                            @change="handleBasicDemChange"
+                        />
+                        <el-switch
+                            v-model="orthoEnabled"
+                            active-text="生成高清二维正射 (DOM)"
+                        />
+                        <el-switch
+                            v-model="autoBoundaryEnabled"
+                            active-text="自动边界裁边去杂点"
+                        />
+                    </div>
+                </el-form-item>
+
+                <!-- 可折叠全量 NodeODM 高级参数面板 -->
+                <el-collapse v-model="advancedCollapseNames" class="odm-advanced-collapse">
+                    <el-collapse-item name="odm">
+                        <template #title>
+                            <div class="advanced-collapse-header">
+                                <span class="advanced-title">高级 NodeODM 引擎参数</span>
+                                <el-tag size="small" :type="engineOptionsSource === 'live' ? 'success' : 'info'" effect="plain">
+                                    {{ engineOptionsSource === 'live' ? '已同步实时引擎' : '内置参数模板' }}
+                                </el-tag>
+                                <el-tag v-if="modifiedOdmCount > 0" size="small" type="primary" effect="light">
+                                    已自定义 {{ modifiedOdmCount }} 项
+                                </el-tag>
+                            </div>
+                        </template>
+
+                        <div v-loading="engineOptionsLoading" class="odm-advanced-body">
+                            <div class="odm-toolbar">
+                                <el-input
+                                    v-model="optionSearchKeyword"
+                                    placeholder="搜索参数名或中文含义（如: octree / 正射 / 去噪）"
+                                    clearable
+                                    size="small"
+                                    :prefix-icon="Search"
+                                    class="odm-search-input"
+                                />
+                                <el-checkbox v-model="onlyShowModified" size="small">仅看已修改 ({{ modifiedOdmCount }})</el-checkbox>
+                                <el-button size="small" link type="primary" @click="resetAdvancedToPreset">恢复当前方案</el-button>
+                                <el-button size="small" link type="info" @click="loadEngineOptions(true)">刷新引擎参数</el-button>
+                            </div>
+
+                            <el-tabs v-model="activeOptionGroup" class="odm-group-tabs">
+                                <el-tab-pane label="全部参数" name="all" />
+                                <el-tab-pane
+                                    v-for="grp in engineOptionGroups"
+                                    :key="grp.key"
+                                    :label="grp.label"
+                                    :name="grp.key"
+                                />
+                            </el-tabs>
+
+                            <div class="odm-options-scroll">
+                                <div v-if="filteredEngineOptions.length === 0" class="odm-empty-hint">
+                                    没有匹配的参数项，请清空搜索词或取消勾选“仅看已修改”
+                                </div>
+                                <div
+                                    v-for="item in filteredEngineOptions"
+                                    :key="item.name"
+                                    class="odm-option-row"
+                                    :class="{ 'is-modified': isOptionModified(item) }"
+                                >
+                                    <div class="odm-option-meta">
+                                        <div class="odm-option-title-line">
+                                            <span class="odm-option-label">{{ item.label }}</span>
+                                            <code class="odm-option-key">{{ item.name }}</code>
+                                            <el-tag
+                                                v-if="item.dangerWarning"
+                                                size="small"
+                                                type="danger"
+                                                effect="light"
+                                                :title="item.dangerWarning"
+                                            >
+                                                高开销慎调
+                                            </el-tag>
+                                            <el-tooltip placement="top" :content="`默认值: ${item.defaultValue === '' ? '空' : item.defaultValue} | 原文: ${item.help || '-'}`">
+                                                <el-icon class="odm-help-icon"><QuestionFilled /></el-icon>
+                                            </el-tooltip>
+                                        </div>
+                                        <div class="odm-option-desc">{{ item.description }}</div>
+                                    </div>
+
+                                    <div class="odm-option-control">
+                                        <el-switch
+                                            v-if="item.type === 'bool'"
+                                            v-model="odmOptionValues[item.name]"
+                                            @change="handleAdvancedOptionEdited"
+                                        />
+                                        <el-select
+                                            v-else-if="item.type === 'enum'"
+                                            v-model="odmOptionValues[item.name]"
+                                            size="small"
+                                            style="width: 150px"
+                                            @change="handleAdvancedOptionEdited"
+                                        >
+                                            <el-option
+                                                v-for="choice in item.choices || []"
+                                                :key="choice"
+                                                :label="choice"
+                                                :value="choice"
+                                            />
+                                        </el-select>
+                                        <el-input-number
+                                            v-else-if="item.type === 'int' || item.type === 'float'"
+                                            v-model="odmOptionValues[item.name]"
+                                            size="small"
+                                            :min="item.min"
+                                            :max="item.max"
+                                            :step="item.step || (item.type === 'int' ? 1 : 0.1)"
+                                            :precision="item.type === 'int' ? 0 : undefined"
+                                            controls-position="right"
+                                            style="width: 150px"
+                                            @change="handleAdvancedOptionEdited"
+                                        />
+                                        <el-input
+                                            v-else
+                                            v-model="odmOptionValues[item.name]"
+                                            size="small"
+                                            clearable
+                                            :placeholder="item.name === 'boundary' ? 'GeoJSON 多边形字符串' : '可选输入'"
+                                            style="width: 190px"
+                                            @change="handleAdvancedOptionEdited"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </el-collapse-item>
+                </el-collapse>
 
                 <el-form-item label="照片压缩包" required>
                     <el-upload
@@ -202,11 +348,38 @@
                 </div>
             </div>
         </ProDialog>
+
+        <!-- 任务引擎参数快照查看弹窗 -->
+        <ProDialog
+            v-model="optionsSnapshotVisible"
+            :title="`建模参数快照 - ${snapshotTask?.name || ''}`"
+            :sub-title="`基础精度: ${snapshotTask?.options?.quality || '--'} | 高程 DEM: ${snapshotTask?.options?.withDem ? '开启' : '关闭'}`"
+            width="680px"
+            :show-confirm="false"
+            cancel-text="关闭"
+        >
+            <el-table :data="snapshotOptionRows" border stripe max-height="420" size="small">
+                <el-table-column prop="label" label="参数说明" min-width="180" />
+                <el-table-column prop="key" label="NodeODM 参数名" width="210">
+                    <template #default="{ row: optRow }">
+                        <code>{{ optRow.key }}</code>
+                    </template>
+                </el-table-column>
+                <el-table-column prop="value" label="提交取值" min-width="150">
+                    <template #default="{ row: optRow }">
+                        <el-tag v-if="typeof optRow.value === 'boolean'" size="small" :type="optRow.value ? 'success' : 'info'">
+                            {{ optRow.value ? '开启 (true)' : '关闭 (false)' }}
+                        </el-tag>
+                        <span v-else class="font-mono">{{ optRow.value }}</span>
+                    </template>
+                </el-table-column>
+            </el-table>
+        </ProDialog>
     </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onUnmounted, nextTick } from 'vue';
+import { ref, reactive, computed, onMounted, onUnmounted, nextTick } from 'vue';
 import { useRouter } from 'vue-router';
 import {
     Search,
@@ -218,10 +391,12 @@ import {
     Delete,
     VideoPlay,
     ArrowDown,
+    QuestionFilled,
 } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
     getReconstructionList,
+    getReconstructionEngineOptions,
     uploadReconstructionZip,
     getReconstructionLogs,
     cancelReconstructionTask,
@@ -252,8 +427,126 @@ const uploadRef = ref(null);
 const form = reactive({
     name: '',
     flightId: '',
+    presetKey: 'fast',
     quality: 'low',
     withDem: false,
+});
+
+// NodeODM 动态引擎参数状态
+const ODM_PRESETS = {
+    fast: {
+        '3d-tiles': true,
+        'use-exif': true,
+        'feature-quality': 'low',
+        'pc-quality': 'lowest',
+        'mesh-octree-depth': 8,
+        'skip-orthophoto': false,
+        dsm: false,
+        dtm: false,
+        'auto-boundary': false,
+    },
+    standard: {
+        '3d-tiles': true,
+        'use-exif': true,
+        'feature-quality': 'medium',
+        'pc-quality': 'low',
+        'mesh-octree-depth': 10,
+        'mesh-size': 300000,
+        'skip-orthophoto': false,
+        'orthophoto-png': true,
+        dsm: false,
+        dtm: false,
+        'auto-boundary': true,
+    },
+    full: {
+        '3d-tiles': true,
+        'use-exif': true,
+        gltf: true,
+        'feature-quality': 'high',
+        'pc-quality': 'medium',
+        'mesh-octree-depth': 11,
+        'mesh-size': 400000,
+        'skip-orthophoto': false,
+        'orthophoto-png': true,
+        tiles: true,
+        dsm: true,
+        dtm: true,
+        'pc-classify': true,
+        'auto-boundary': true,
+    },
+};
+
+const engineOptionsLoading = ref(false);
+const engineOptionsSource = ref('fallback');
+const engineOptionGroups = ref([]);
+const engineOptionSchema = ref([]);
+const odmOptionValues = reactive({});
+const advancedCollapseNames = ref([]);
+const activeOptionGroup = ref('all');
+const optionSearchKeyword = ref('');
+const onlyShowModified = ref(false);
+
+const orthoEnabled = computed({
+    get: () => odmOptionValues['skip-orthophoto'] === false,
+    set: (val) => {
+        odmOptionValues['skip-orthophoto'] = !val;
+        form.presetKey = 'custom';
+    },
+});
+
+const autoBoundaryEnabled = computed({
+    get: () => Boolean(odmOptionValues['auto-boundary']),
+    set: (val) => {
+        odmOptionValues['auto-boundary'] = Boolean(val);
+        form.presetKey = 'custom';
+    },
+});
+
+const isOptionModified = (item) => {
+    const val = odmOptionValues[item.name];
+    return val !== undefined && val !== item.defaultValue;
+};
+
+const modifiedOdmCount = computed(() => {
+    return engineOptionSchema.value.filter((item) => isOptionModified(item)).length;
+});
+
+const filteredEngineOptions = computed(() => {
+    const kw = optionSearchKeyword.value.trim().toLowerCase();
+    return engineOptionSchema.value.filter((item) => {
+        if (activeOptionGroup.value !== 'all' && item.group !== activeOptionGroup.value) {
+            return false;
+        }
+        if (onlyShowModified.value && !isOptionModified(item)) {
+            return false;
+        }
+        if (!kw) return true;
+        return (
+            item.name.toLowerCase().includes(kw) ||
+            (item.label || '').toLowerCase().includes(kw) ||
+            (item.description || '').toLowerCase().includes(kw)
+        );
+    });
+});
+
+// 参数快照弹窗状态
+const optionsSnapshotVisible = ref(false);
+const snapshotTask = ref(null);
+const snapshotOptionRows = computed(() => {
+    const rawOdm = snapshotTask.value?.options?.odmOptions || {};
+    const labelMap = new Map(engineOptionSchema.value.map((o) => [o.name, o.label]));
+    const rows = Object.entries(rawOdm).map(([key, value]) => ({
+        key,
+        label: labelMap.get(key) || key,
+        value,
+    }));
+    if (rows.length === 0 && snapshotTask.value?.options) {
+        return [
+            { key: 'feature-quality', label: '特征提取清晰度', value: snapshotTask.value.options.quality || 'low' },
+            { key: 'dsm / dtm', label: '数字高程 (DEM)', value: Boolean(snapshotTask.value.options.withDem) },
+        ];
+    }
+    return rows;
 });
 
 // 日志弹窗相关状态
@@ -399,7 +692,7 @@ const columns = [
     {
         prop: 'operation',
         label: '操作',
-        width: 240,
+        width: 270,
         fixed: 'right',
         align: 'center'
     }
@@ -500,16 +793,87 @@ const handleRealtimeEvent = (payload) => {
     }
 };
 
+const applyPreset = (presetKey) => {
+    const preset = ODM_PRESETS[presetKey];
+    if (!preset) return;
+    engineOptionSchema.value.forEach((item) => {
+        odmOptionValues[item.name] = item.defaultValue;
+    });
+    Object.entries(preset).forEach(([k, v]) => {
+        odmOptionValues[k] = v;
+    });
+    form.quality = preset['feature-quality'] || 'low';
+    form.withDem = Boolean(preset.dsm || preset.dtm);
+};
+
+const handleBasicQualityChange = (val) => {
+    odmOptionValues['feature-quality'] = val;
+    form.presetKey = 'custom';
+};
+
+const handleBasicDemChange = (val) => {
+    const checked = Boolean(val);
+    odmOptionValues.dsm = checked;
+    odmOptionValues.dtm = checked;
+    if (checked) {
+        odmOptionValues['pc-classify'] = true;
+    }
+    form.presetKey = 'custom';
+};
+
+const handleAdvancedOptionEdited = () => {
+    if (odmOptionValues['feature-quality']) {
+        form.quality = odmOptionValues['feature-quality'];
+    }
+    form.withDem = Boolean(odmOptionValues.dsm || odmOptionValues.dtm);
+    form.presetKey = 'custom';
+};
+
+const resetAdvancedToPreset = () => {
+    const target = ODM_PRESETS[form.presetKey] ? form.presetKey : 'fast';
+    form.presetKey = target;
+    applyPreset(target);
+};
+
+const loadEngineOptions = async (forceRefresh = false) => {
+    if (engineOptionSchema.value.length > 0 && !forceRefresh) return;
+    engineOptionsLoading.value = true;
+    try {
+        const res = await getReconstructionEngineOptions(forceRefresh);
+        const data = res?.data || res;
+        engineOptionsSource.value = data?.source || 'fallback';
+        engineOptionGroups.value = data?.groups || [];
+        engineOptionSchema.value = data?.options || [];
+        if (forceRefresh || Object.keys(odmOptionValues).length === 0) {
+            applyPreset(ODM_PRESETS[form.presetKey] ? form.presetKey : 'fast');
+        }
+    } catch (err) {
+        console.warn('获取 NodeODM 引擎参数失败:', err);
+    } finally {
+        engineOptionsLoading.value = false;
+    }
+};
+
 // 新建弹窗操作
-const openCreateDialog = () => {
+const openCreateDialog = async () => {
     form.name = '';
     form.flightId = '';
-    form.quality = 'low';
-    form.withDem = false;
+    form.presetKey = 'fast';
     selectedFile.value = null;
     uploadProgress.value = 0;
+    optionSearchKeyword.value = '';
+    onlyShowModified.value = false;
+    activeOptionGroup.value = 'all';
     uploadRef.value?.clearFiles();
     createDialogVisible.value = true;
+    await loadEngineOptions(false);
+    applyPreset('fast');
+};
+
+const openOptionsSnapshotDialog = async (row) => {
+    snapshotTask.value = row;
+    optionsSnapshotVisible.value = true;
+    await loadEngineOptions(false);
 };
 
 const handleFileSelected = (uploadFile) => {
@@ -530,12 +894,32 @@ const submitCreateTask = async () => {
     uploadProgress.value = 1;
 
     try {
+        const odmPayload = {};
+        const baselineKeepKeys = new Set([
+            '3d-tiles',
+            'use-exif',
+            'feature-quality',
+            'pc-quality',
+            'mesh-octree-depth',
+            'skip-orthophoto',
+            'dsm',
+            'dtm',
+        ]);
+        engineOptionSchema.value.forEach((item) => {
+            const val = odmOptionValues[item.name];
+            if (val === undefined || val === null || val === '') return;
+            if (val !== item.defaultValue || baselineKeepKeys.has(item.name)) {
+                odmPayload[item.name] = val;
+            }
+        });
+
         const fd = new FormData();
         fd.append('file', selectedFile.value);
         fd.append('name', form.name || selectedFile.value.name.replace(/\.zip$/i, ''));
         if (form.flightId) fd.append('flightId', form.flightId);
         fd.append('quality', form.quality);
-        fd.append('withDem', form.withDem);
+        fd.append('withDem', String(Boolean(form.withDem)));
+        fd.append('odmOptions', JSON.stringify(odmPayload));
 
         const res = await uploadReconstructionZip(fd, (percent) => {
             uploadProgress.value = percent;
@@ -839,5 +1223,145 @@ const getLogLineClass = (line) => {
         opacity: 0.4;
         transform: scale(0.85);
     }
+}
+
+.form-hint-text {
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+    margin-top: 6px;
+    line-height: 1.45;
+}
+
+.quick-switch-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    align-items: center;
+}
+
+.odm-advanced-collapse {
+    margin: 4px 0 18px;
+    border: 1px solid var(--el-border-color-lighter);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+.odm-advanced-collapse :deep(.el-collapse-item__header) {
+    padding: 0 14px;
+    background-color: var(--el-fill-color-light);
+    height: 40px;
+}
+
+.odm-advanced-collapse :deep(.el-collapse-item__wrap) {
+    border-bottom: none;
+}
+
+.odm-advanced-collapse :deep(.el-collapse-item__content) {
+    padding: 12px 14px;
+}
+
+.advanced-collapse-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.advanced-title {
+    font-weight: 500;
+    font-size: 13px;
+    color: var(--el-text-color-primary);
+}
+
+.odm-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+}
+
+.odm-search-input {
+    flex: 1;
+    min-width: 210px;
+}
+
+.odm-group-tabs :deep(.el-tabs__header) {
+    margin-bottom: 8px;
+}
+
+.odm-options-scroll {
+    max-height: 290px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-right: 4px;
+}
+
+.odm-empty-hint {
+    text-align: center;
+    padding: 24px 0;
+    font-size: 12px;
+    color: var(--el-text-color-placeholder);
+}
+
+.odm-option-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--el-border-color-lighter);
+    background-color: var(--el-bg-color);
+    transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.odm-option-row.is-modified {
+    border-color: var(--el-color-primary-light-5);
+    background-color: var(--el-color-primary-light-9);
+}
+
+.odm-option-meta {
+    flex: 1;
+    min-width: 0;
+}
+
+.odm-option-title-line {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.odm-option-label {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--el-text-color-primary);
+}
+
+.odm-option-key {
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background-color: var(--el-fill-color);
+    color: var(--el-text-color-secondary);
+}
+
+.odm-help-icon {
+    color: var(--el-text-color-placeholder);
+    cursor: help;
+    font-size: 14px;
+}
+
+.odm-option-desc {
+    margin-top: 3px;
+    font-size: 12px;
+    line-height: 1.4;
+    color: var(--el-text-color-secondary);
+}
+
+.odm-option-control {
+    flex-shrink: 0;
 }
 </style>

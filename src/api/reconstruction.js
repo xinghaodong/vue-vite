@@ -36,6 +36,13 @@ export function deleteReconstructionTask(id) {
 }
 
 /**
+ * 获取 NodeODM 引擎支持的动态参数定义（含中文说明与分组）
+ */
+export function getReconstructionEngineOptions(refresh = false) {
+    return oGet('/reconstruction/engine-options', refresh ? { refresh: '1' } : {});
+}
+
+/**
  * 上传无人机相片压缩包并创建建模任务（支持上传进度回调）
  * @param {FormData} formData
  * @param {Function} onProgress 上传进度回调 (0-100)
