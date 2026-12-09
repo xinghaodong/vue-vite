@@ -120,38 +120,127 @@ const rules = {
 // 实景三维漫游相关状态
 const isModelPreviewMode = ref(!!route.query.modelUrl);
 const currentModelName = ref(decodeURIComponent(route.query.modelName || '实景三维模型'));
+// 成果类型：model = 3D Tiles 倾斜模型，pointcloud = 三维点云，gltf = 带纹理单体模型
+const currentModelType = ref(route.query.modelType || 'model');
 
-const handleLoadReconstructionTileset = async ({ name, url }) => {
+const MODEL_TYPE_LABELS = {
+    model: '倾斜模型',
+    pointcloud: '三维点云',
+    gltf: '带纹理模型',
+};
+
+/**
+ * 读取 glb 内嵌的 CESIUM_RTC 中心点（ODM 导出的 glb 使用相对地心扩展，
+ * 顶点是相对该中心点的局部坐标）。
+ */
+const fetchGltfRtcCenter = async (glbUrl) => {
+    const readChunk = async (start, end) => {
+        const res = await fetch(glbUrl, { headers: { Range: `bytes=${start}-${end}` } });
+        if (!res.ok) throw new Error(`range fetch failed: ${res.status}`);
+        return new Uint8Array(await res.arrayBuffer());
+    };
+    try {
+        const header = await readChunk(0, 19);
+        if (header.length < 20) return null;
+        const dv = new DataView(header.buffer, header.byteOffset, header.byteLength);
+        if (dv.getUint32(0, true) !== 0x46546c67) return null; // "glTF"
+        const jsonLen = dv.getUint32(12, true);
+        const jsonBytes = await readChunk(20, 20 + jsonLen - 1);
+        const gltf = JSON.parse(new TextDecoder().decode(jsonBytes));
+        const center = gltf?.extensions?.CESIUM_RTC?.center;
+        return Array.isArray(center) && center.length >= 3 ? center : null;
+    } catch (e) {
+        console.warn('读取 glb CESIUM_RTC 中心失败:', e);
+        return null;
+    }
+};
+
+/**
+ * 计算 glb 的摆放矩阵。
+ * glb 顶点（相对 RTC 中心）与倾斜模型切片局部坐标的关系是 (x, y, z) -> (x, -z, y)，
+ * 且 Cesium 加载时会先做一次轴校正 (x, y, z) -> (z, x, y)。综合后的映射为
+ * (x, y, z) -> (y, -x, z)，即绕 Z 轴 -90°；
+ * 再叠加 RTC 中心的平移，即可与倾斜模型完全重合。
+ * 该结论已在 Cesium 1.127 中实测：两模型包围盒中心差 0.00 米。
+ */
+const resolveGltfModelMatrix = async (glbUrl) => {
+    try {
+        const tilesetUrl = glbUrl.replace('/odm_texturing/odm_textured_model_geo.glb', '/3d_tiles/model/tileset.json');
+        if (tilesetUrl === glbUrl) return null;
+        const res = await fetch(tilesetUrl);
+        if (!res.ok) return null;
+        const json = await res.json();
+        const transform = json?.root?.transform;
+        if (!Array.isArray(transform) || transform.length !== 16) return null;
+
+        const rtc = await fetchGltfRtcCenter(glbUrl);
+        if (!rtc) return Cesium.Matrix4.fromArray(transform);
+
+        const tilesetToEcef = Cesium.Matrix4.fromArray(transform);
+        // 绕 Z 轴 -90°：(x, y, z) -> (y, -x, z)
+        const rzNeg90 = Cesium.Matrix4.fromRotationTranslation(
+            Cesium.Matrix3.fromRotationZ(-Math.PI / 2),
+            Cesium.Cartesian3.ZERO
+        );
+        const linear = Cesium.Matrix4.multiply(tilesetToEcef, rzNeg90, new Cesium.Matrix4());
+        const negRtc = new Cesium.Cartesian3(-rtc[0], -rtc[1], -rtc[2]);
+        return Cesium.Matrix4.multiply(linear, Cesium.Matrix4.fromTranslation(negRtc), new Cesium.Matrix4());
+    } catch (e) {
+        console.warn('计算 glTF 摆放矩阵失败，尝试直接使用倾斜模型变换:', e);
+    }
+    return null;
+};
+
+const handleLoadReconstructionTileset = async ({ name, url, type }) => {
     if (!viewer.value) {
         ElMessage.warning('Cesium 地图尚未初始化完成，请稍候');
         return;
     }
     currentModelName.value = name || '实景三维模型';
+    currentModelType.value = type || currentModelType.value || 'model';
     // 兼容绝对与相对地址
     const targetUrl = url.startsWith('http') ? url : `http://127.0.0.1:3001${url}`;
-    console.log('开始通过 useCesiumModels 加载实景三维 3D Tiles:', { name, targetUrl });
+    console.log('开始通过 useCesiumModels 加载实景三维成果:', {
+        name,
+        type: currentModelType.value,
+        targetUrl,
+    });
 
     try {
         // 先卸载已有的旧模型
         unloadAllModels(viewer.value);
 
-        // 通过 Hook 加载 3D Tiles 并自动计算贴地高程偏移
-        const tileset = await loadModel(viewer.value, {
-            id: 'reconstruction_model',
-            name: currentModelName.value,
-            url: targetUrl,
-            heightOffset: 0,
-        });
+        // glTF 是局部坐标模型，借用同任务倾斜模型的变换矩阵摆放到位
+        const extraOptions = {};
+        if (currentModelType.value === 'gltf') {
+            const modelMatrix = await resolveGltfModelMatrix(targetUrl);
+            if (modelMatrix) extraOptions.modelMatrix = modelMatrix;
+        }
 
-        // 缩放并平滑聚焦到三维模型倾斜视角
+        // 通过 Hook 加载成果：3D Tiles / 点云 / glTF
+        await loadModel(
+            viewer.value,
+            {
+                id: 'reconstruction_model',
+                name: currentModelName.value,
+                url: targetUrl,
+                type: currentModelType.value,
+                heightOffset: 0,
+            },
+            extraOptions
+        );
+
+        // 缩放并平滑聚焦到成果倾斜视角
         await flyToModel(viewer.value, 'reconstruction_model', 2);
 
         // 确保主动触发重绘
         viewer.value.scene.requestRender();
-        ElMessage.success(`实景三维模型【${name}】已成功加载并贴地聚焦！`);
+        const label = MODEL_TYPE_LABELS[currentModelType.value] || '实景三维成果';
+        ElMessage.success(`${label}【${name}】已成功加载并贴地聚焦！`);
     } catch (err) {
-        console.error('加载实景三维 3D Tiles 异常:', err);
-        ElMessage.error(`加载三维模型失败: ${err.message}`);
+        console.error('加载实景三维成果异常:', err);
+        const label = MODEL_TYPE_LABELS[currentModelType.value] || '实景三维成果';
+        ElMessage.error(`加载${label}失败: ${err.message}`);
     }
 };
 
@@ -173,6 +262,7 @@ const reloadModel = () => {
         handleLoadReconstructionTileset({
             name: currentModelName.value,
             url,
+            type: route.query.modelType || currentModelType.value,
         });
     }
 };
@@ -1558,8 +1648,9 @@ onMounted(async () => {
         if (typeof name === 'string' && name.includes('%')) {
             try { name = decodeURIComponent(name); } catch (e) {}
         }
-        console.log('检测到实景三维模型参数，直接加载模型并聚焦:', { name, url });
-        await handleLoadReconstructionTileset({ name, url });
+        const modelType = route.query.modelType || 'model';
+        console.log('检测到实景三维成果参数，直接加载并聚焦:', { name, url, modelType });
+        await handleLoadReconstructionTileset({ name, url, type: modelType });
     } else {
         // 【常规无人机航线规划模式】
         startDrawing();

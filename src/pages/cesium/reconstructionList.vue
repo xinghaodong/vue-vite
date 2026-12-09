@@ -63,19 +63,27 @@
 
             <!-- 操作列插槽 -->
             <template #operation="{ row }">
-                <!-- 漫游至 Cesium 视窗 -->
-                <el-button
+                <!-- 漫游至 Cesium 视窗：可切换倾斜模型 / 点云 / 带纹理单体模型 -->
+                <el-dropdown
                     v-if="row.status === 'SUCCESS' && row.tilesetUrl"
-                    link
-                    type="success"
-                    :icon="View"
-                    @click="flyToCesiumViewer(row)"
+                    trigger="click"
+                    @command="(type) => flyToCesiumViewer(row, type)"
                 >
-                    三维漫游
-                </el-button>
+                    <el-button link type="success" :icon="View">
+                        三维漫游
+                        <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                    </el-button>
+                    <template #dropdown>
+                        <el-dropdown-menu>
+                            <el-dropdown-item command="model">倾斜模型（3D Tiles）</el-dropdown-item>
+                            <el-dropdown-item command="pointcloud">三维点云</el-dropdown-item>
+                            <el-dropdown-item command="gltf">带纹理单体模型（glTF）</el-dropdown-item>
+                        </el-dropdown-menu>
+                    </template>
+                </el-dropdown>
 
                 <!-- 查看日志 -->
-                <el-button link type="primary" :icon="Document" @click="openLogsDialog(row)">
+                <el-button link type="primary" @click="openLogsDialog(row)">
                     日志
                 </el-button>
 
@@ -93,7 +101,6 @@
                 <el-button
                     link
                     type="danger"
-                    :icon="Delete"
                     @click="handleDelete(row.id)"
                 >
                     删除
@@ -210,6 +217,7 @@ import {
     Document,
     Delete,
     VideoPlay,
+    ArrowDown,
 } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -550,12 +558,24 @@ const submitCreateTask = async () => {
 };
 
 // 跳转到 Cesium 全景漫游 (在新标签页打开，保持列表状态)
-const flyToCesiumViewer = (row) => {
-    if (!row.tilesetUrl) return;
+// type: model = 倾斜模型 3D Tiles，pointcloud = 三维点云，gltf = 带纹理单体模型
+const flyToCesiumViewer = (row, type = 'model') => {
+    const base = row.odmUuid ? `/api/models/${row.odmUuid}` : '';
+    const urls = {
+        model: row.tilesetUrl || (base ? `${base}/3d_tiles/model/tileset.json` : ''),
+        pointcloud: base ? `${base}/3d_tiles/pointcloud/tileset.json` : '',
+        gltf: base ? `${base}/odm_texturing/odm_textured_model_geo.glb` : '',
+    };
+    const modelUrl = urls[type];
+    if (!modelUrl) {
+        ElMessage.warning('该任务缺少对应的成果文件');
+        return;
+    }
     const routeData = router.resolve({
         path: '/newcesium',
         query: {
-            modelUrl: row.tilesetUrl,
+            modelUrl,
+            modelType: type,
             modelName: row.name,
             token: sessionStorage.getItem('token') || '',
         },

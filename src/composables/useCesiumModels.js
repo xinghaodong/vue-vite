@@ -60,25 +60,32 @@ export function useCesiumModels() {
                 new Cesium.Cartesian3()
             );
 
-            const modelMatrix = Cesium.Matrix4.fromTranslation(worldTranslation);
+            // 与已有模型矩阵组合（glTF 的 modelMatrix 承载了地理摆放，不能直接覆盖）
+            const translationMatrix = Cesium.Matrix4.fromTranslation(worldTranslation);
+            const currentMatrix = tileset.modelMatrix
+                ? Cesium.Matrix4.clone(tileset.modelMatrix, new Cesium.Matrix4())
+                : Cesium.Matrix4.clone(Cesium.Matrix4.IDENTITY, new Cesium.Matrix4());
+            const modelMatrix = Cesium.Matrix4.multiply(translationMatrix, currentMatrix, new Cesium.Matrix4());
             tileset.modelMatrix = modelMatrix;
-            tileset.initialModelMatrix = Cesium.Matrix4.clone(modelMatrix);
+            tileset.initialModelMatrix = Cesium.Matrix4.clone(modelMatrix, new Cesium.Matrix4());
         }
     };
 
     /**
-     * 加载单个实景三维模型
-     * @param {Cesium.Viewer} viewer 
-     * @param {object} model 
+     * 加载单个实景三维成果（3D Tiles 模型 / 点云 / glTF 单体模型）
+     * @param {Cesium.Viewer} viewer
+     * @param {object} model
      * @param {string} model.id 唯一标识
      * @param {string} model.name 模型名称
-     * @param {string} model.url 3D Tiles 瓦片地址
+     * @param {string} model.url 3D Tiles 瓦片地址 或 glTF 文件地址
+     * @param {'model'|'pointcloud'|'gltf'} [model.type='model'] 成果类型
      * @param {number} [model.heightOffset=0] 高度偏移
      * @param {object} [options] 额外 Cesium3DTileset 参数
      */
     const loadModel = async (viewer, model, options = {}) => {
         if (!viewer || !model || !model.url) return null;
         const modelId = model.id || model.url;
+        const type = model.type || 'model';
 
         // 若已加载过该模型，直接返回缓存实例
         if (loadedTilesets.value[modelId]) {
@@ -87,33 +94,59 @@ export function useCesiumModels() {
         }
 
         try {
-            console.log(`正在加载实景三维模型 [${model.name || modelId}]:`, model.url);
-            const tileset = await Cesium.Cesium3DTileset.fromUrl(model.url, {
-                maximumScreenSpaceError: options.maximumScreenSpaceError ?? 16,
-                maximumMemoryUsage: options.maximumMemoryUsage ?? 1024,
-                skipLevelOfDetail: false,
-                preferLeaves: true,
-                immediatelyLoadDesiredLevelOfDetail: true,
-                ...options,
-            });
+            console.log(`正在加载实景三维成果 [${model.name || modelId}] (${type}):`, model.url);
+            let primitive;
+            if (type === 'gltf') {
+                // 坐标系修正统一由调用方通过 modelMatrix 处理（glb 局部坐标与倾斜模型
+                // 切片坐标存在轴向差异），这里保持 Cesium 默认的 Y-up，不再叠加旋转
+                primitive = await Cesium.Model.fromGltfAsync({
+                    url: model.url,
+                    ...(options.modelMatrix ? { modelMatrix: options.modelMatrix } : {}),
+                });
+            } else {
+                primitive = await Cesium.Cesium3DTileset.fromUrl(model.url, {
+                    maximumScreenSpaceError: options.maximumScreenSpaceError ?? 16,
+                    maximumMemoryUsage: options.maximumMemoryUsage ?? 1024,
+                    skipLevelOfDetail: false,
+                    preferLeaves: true,
+                    immediatelyLoadDesiredLevelOfDetail: true,
+                    ...options,
+                });
+                if (type === 'pointcloud') {
+                    // 点云开启距离衰减，近处清晰远处稀疏，立体感更强
+                    primitive.pointCloudShading = new Cesium.PointCloudShading({
+                        attenuation: true,
+                        geometricErrorScale: 1.0,
+                    });
+                }
+            }
 
             // 添加到 Primitives 场景图层集合
-            viewer.scene.primitives.add(tileset);
+            viewer.scene.primitives.add(primitive);
 
-            // 贴地高程适配
+            // glTF 的 Model 在数据加载完成前访问 boundingSphere 会抛 DeveloperError，
+            // 必须等待 readyEvent 后再做聚焦与包围体计算
+            if (type === 'gltf' && !primitive.ready) {
+                await new Promise(resolve => {
+                    primitive.readyEvent.addEventListener(() => resolve());
+                });
+            }
+
+            // 贴地高程适配：倾斜模型 / 点云 / glTF 统一处理
+            // （glb 的坐标通常贴合参考高程，与真实地形之间有高差，需要同样的补偿）
             const offset = model.heightOffset !== undefined ? model.heightOffset : 0;
-            await applyHeightOffset(viewer, tileset, offset);
+            await applyHeightOffset(viewer, primitive, offset);
 
             loadedTilesets.value = {
                 ...loadedTilesets.value,
-                [modelId]: tileset,
+                [modelId]: primitive,
             };
             currentActiveModelId.value = modelId;
 
-            console.log(`实景三维模型 [${model.name || modelId}] 加载就绪`);
-            return tileset;
+            console.log(`实景三维成果 [${model.name || modelId}] 加载就绪`);
+            return primitive;
         } catch (err) {
-            console.error(`渲染实景三维 3D Tiles [${model.name || modelId}] 失败:`, err);
+            console.error(`渲染实景三维成果 [${model.name || modelId}] 失败:`, err);
             throw err;
         }
     };
@@ -121,7 +154,7 @@ export function useCesiumModels() {
     /**
      * 卸载指定模型
      */
-    const unloadModel = (viewer, modelId) => {
+    const unloadModel = (viewer, modelId) => {  
         if (!viewer || !modelId) return;
         const tileset = loadedTilesets.value[modelId];
         if (tileset) {
@@ -163,6 +196,13 @@ export function useCesiumModels() {
         if (!viewer || !modelId) return;
         const tileset = loadedTilesets.value[modelId];
         if (!tileset) return;
+
+        // glTF 的 Model 未就绪时访问 boundingSphere 会抛 DeveloperError
+        if (typeof tileset.readyEvent !== 'undefined' && tileset.ready === false) {
+            await new Promise(resolve => {
+                tileset.readyEvent.addEventListener(() => resolve());
+            });
+        }
 
         const defaultOffset = offset || new Cesium.HeadingPitchRange(
             Cesium.Math.toRadians(0),
