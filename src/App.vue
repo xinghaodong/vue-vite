@@ -192,6 +192,18 @@ body {
     overflow: hidden;
     position: relative;
 }
+
+@media print {
+    html,
+    body,
+    #app {
+        height: auto !important;
+        overflow: visible !important;
+    }
+    .ai-float-trigger {
+        display: none !important;
+    }
+}
 .mb-4 {
     margin-bottom: 16px;
 }

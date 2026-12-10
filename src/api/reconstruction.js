@@ -22,6 +22,13 @@ export function getReconstructionLogs(id, lines = 60) {
 }
 
 /**
+ * 获取任务的结构化中文质检报告数据
+ */
+export function getReconstructionReport(id) {
+    return oGet(`/reconstruction/report/${id}`);
+}
+
+/**
  * 手动取消正在进行的建模任务
  */
 export function cancelReconstructionTask(id) {

@@ -16,6 +16,8 @@ import * as Cesium from 'cesium';
 export function useCesiumModels() {
     const loadedTilesets = shallowRef({}); // 存储已加载的模型 primitives，Key 为 id 或 url
     const currentActiveModelId = ref(null);
+    const loadedImageryLayers = shallowRef({}); // 存储已加载的二维 TMS 影像图层，Key 为 layerId
+    const loadedShotsDataSource = shallowRef(null); // 航拍相机点位与轨迹数据源
 
     /**
      * 应用真实地形高程与用户偏移，使实景三维模型严丝合缝贴合地表
@@ -221,13 +223,250 @@ export function useCesiumModels() {
         }
     };
 
+    /**
+     * 采样某地理位置的真实地表高程（优先精细地形，回退球面高度）
+     */
+    const sampleGroundHeight = async (viewer, cartographic) => {
+        if (!viewer || !cartographic) return 0;
+        let terrainHeight = viewer.scene.globe.getHeight(cartographic);
+        if (viewer.terrainProvider && viewer.terrainProvider.availability) {
+            try {
+                const [updated] = await Cesium.sampleTerrainMostDetailed(viewer.terrainProvider, [
+                    Cesium.Cartographic.clone(cartographic),
+                ]);
+                if (updated && updated.height !== undefined && !Number.isNaN(updated.height)) {
+                    terrainHeight = updated.height;
+                }
+            } catch (e) {
+                console.warn('精确采样地形高程失败，回退当前地表高度:', e);
+            }
+        }
+        return terrainHeight ?? 0;
+    };
+
+    /**
+     * 加载单个二维 TMS 金字塔瓦片图层（正射影像 / DSM / DTM 着色瓦片）
+     * @param {Cesium.Viewer} viewer
+     * @param {object} layerConfig
+     * @param {string} layerConfig.id 图层唯一标识
+     * @param {string} layerConfig.name 图层名称
+     * @param {string} layerConfig.url TMS 瓦片根目录 URL（含 tilemapresource.xml）
+     * @param {number} [layerConfig.alpha=1.0] 透明度 (0-1)
+     * @param {boolean} [layerConfig.show=true] 是否显示
+     */
+    const loadTmsLayer = async (viewer, layerConfig) => {
+        if (!viewer || !layerConfig?.url) return null;
+        const layerId = layerConfig.id || layerConfig.url;
+
+        // 若已加载同名图层则先卸载替换，避免重复叠加
+        unloadTmsLayer(viewer, layerId);
+
+        const provider = await Cesium.TileMapServiceImageryProvider.fromUrl(layerConfig.url);
+        const layer = viewer.imageryLayers.addImageryProvider(provider);
+        layer.alpha = layerConfig.alpha ?? 1.0;
+        layer.show = layerConfig.show ?? true;
+
+        loadedImageryLayers.value = {
+            ...loadedImageryLayers.value,
+            [layerId]: {
+                id: layerId,
+                name: layerConfig.name || layerId,
+                url: layerConfig.url,
+                provider,
+                layer,
+            },
+        };
+        viewer.scene.requestRender();
+        return loadedImageryLayers.value[layerId];
+    };
+
+    /**
+     * 飞往二维 TMS 图层的地理范围（按测区跨度与真实地形高度自动计算俯视高度）
+     */
+    const flyToTmsLayer = async (viewer, layerId, duration = 1.6) => {
+        if (!viewer || !layerId) return;
+        const record = loadedImageryLayers.value[layerId];
+        const rect = record?.provider?.rectangle;
+        if (!rect) return;
+
+        const center = Cesium.Rectangle.center(rect);
+        const groundHeight = await sampleGroundHeight(viewer, center);
+
+        // 根据范围经纬度估算测区直径（米），兼顾小面积工地与大面积农林区
+        const sw = Cesium.Cartographic.fromRadians(rect.west, rect.south);
+        const ne = Cesium.Cartographic.fromRadians(rect.east, rect.north);
+        const geodesic = new Cesium.EllipsoidGeodesic(sw, ne);
+        const diagonalMeters = geodesic.surfaceDistance || 200;
+        const viewHeight = groundHeight + Math.max(diagonalMeters * 1.55, 140);
+
+        return new Promise((resolve) => {
+            viewer.camera.flyTo({
+                destination: Cesium.Cartesian3.fromRadians(center.longitude, center.latitude, viewHeight),
+                duration,
+                orientation: {
+                    heading: 0,
+                    pitch: Cesium.Math.toRadians(-85),
+                    roll: 0,
+                },
+                complete: resolve,
+                cancel: resolve,
+            });
+        });
+    };
+
+    /**
+     * 调节已加载二维瓦片图层透明度
+     */
+    const setTmsLayerAlpha = (viewer, layerId, alpha) => {
+        const record = loadedImageryLayers.value[layerId];
+        if (!record?.layer) return;
+        record.layer.alpha = Math.max(0, Math.min(1, Number(alpha)));
+        viewer?.scene?.requestRender();
+    };
+
+    /**
+     * 切换已加载二维瓦片图层显示状态
+     */
+    const setTmsLayerVisible = (viewer, layerId, show) => {
+        const record = loadedImageryLayers.value[layerId];
+        if (!record?.layer) return;
+        record.layer.show = Boolean(show);
+        viewer?.scene?.requestRender();
+    };
+
+    /**
+     * 卸载指定二维瓦片图层
+     */
+    const unloadTmsLayer = (viewer, layerId) => {
+        const record = loadedImageryLayers.value[layerId];
+        if (!record) return;
+        if (viewer && record.layer && !viewer.isDestroyed?.()) {
+            try {
+                viewer.imageryLayers.remove(record.layer, true);
+            } catch {}
+        }
+        const next = { ...loadedImageryLayers.value };
+        delete next[layerId];
+        loadedImageryLayers.value = next;
+        viewer?.scene?.requestRender();
+    };
+
+    /**
+     * 卸载全部已加载的二维瓦片图层
+     */
+    const unloadAllTmsLayers = (viewer) => {
+        Object.keys(loadedImageryLayers.value).forEach((id) => {
+            unloadTmsLayer(viewer, id);
+        });
+    };
+
+    /**
+     * 加载航拍相机点位与飞行轨迹 (shots.geojson)
+     */
+    const loadShotsLayer = async (viewer, url) => {
+        if (!viewer || !url) return null;
+        unloadShotsLayer(viewer);
+
+        const res = await fetch(url);
+        if (!res.ok) {
+            throw new Error(`加载航拍点位失败 (${res.status})`);
+        }
+        const geojson = await res.json();
+        const features = Array.isArray(geojson?.features) ? geojson.features : [];
+        if (features.length === 0) return null;
+
+        const dataSource = new Cesium.CustomDataSource('odm_shots_layer');
+        const sorted = [...features].sort(
+            (a, b) => Number(a?.properties?.capture_time || 0) - Number(b?.properties?.capture_time || 0)
+        );
+
+        const trajectoryPositions = [];
+        sorted.forEach((feat, idx) => {
+            const coords = feat?.geometry?.coordinates;
+            if (!Array.isArray(coords) || coords.length < 2) return;
+            const lon = Number(coords[0]);
+            const lat = Number(coords[1]);
+            const alt = Number(coords[2] ?? 0);
+            if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+
+            const pos = Cesium.Cartesian3.fromDegrees(lon, lat, alt);
+            trajectoryPositions.push(pos);
+
+            const filename = feat?.properties?.filename || `照片 #${idx + 1}`;
+            dataSource.entities.add({
+                name: filename,
+                position: pos,
+                point: {
+                    pixelSize: 9,
+                    color: Cesium.Color.fromCssColorString('#38bdf8'),
+                    outlineColor: Cesium.Color.WHITE,
+                    outlineWidth: 1.5,
+                    disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                },
+                label: {
+                    text: filename.replace(/\.(jpe?g|png)$/i, ''),
+                    font: '11px sans-serif',
+                    fillColor: Cesium.Color.WHITE,
+                    showBackground: true,
+                    backgroundColor: Cesium.Color.fromCssColorString('rgba(15, 23, 42, 0.72)'),
+                    backgroundPadding: new Cesium.Cartesian2(5, 2),
+                    pixelOffset: new Cesium.Cartesian2(0, -14),
+                    distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 600),
+                    disableDepthTestDistance: Number.POSITIVE_INFINITY,
+                },
+            });
+        });
+
+        if (trajectoryPositions.length >= 2) {
+            dataSource.entities.add({
+                name: '航拍飞行轨迹',
+                polyline: {
+                    positions: trajectoryPositions,
+                    width: 2,
+                    material: new Cesium.PolylineDashMaterialProperty({
+                        color: Cesium.Color.fromCssColorString('#38bdf8').withAlpha(0.85),
+                        dashLength: 14,
+                    }),
+                },
+            });
+        }
+
+        await viewer.dataSources.add(dataSource);
+        loadedShotsDataSource.value = dataSource;
+        viewer.scene.requestRender();
+        return dataSource;
+    };
+
+    /**
+     * 卸载航拍相机点位图层
+     */
+    const unloadShotsLayer = (viewer) => {
+        if (viewer && loadedShotsDataSource.value && !viewer.isDestroyed?.()) {
+            try {
+                viewer.dataSources.remove(loadedShotsDataSource.value, true);
+            } catch {}
+        }
+        loadedShotsDataSource.value = null;
+        viewer?.scene?.requestRender();
+    };
+
     return {
         loadedTilesets,
         currentActiveModelId,
+        loadedImageryLayers,
+        loadedShotsDataSource,
         loadModel,
         unloadModel,
         unloadAllModels,
         flyToModel,
         applyHeightOffset,
+        loadTmsLayer,
+        flyToTmsLayer,
+        setTmsLayerAlpha,
+        setTmsLayerVisible,
+        unloadTmsLayer,
+        unloadAllTmsLayers,
+        loadShotsLayer,
+        unloadShotsLayer,
     };
 }

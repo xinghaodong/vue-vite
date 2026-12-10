@@ -82,6 +82,50 @@
                     </template>
                 </el-dropdown>
 
+                <!-- 二维瓦片查看：支持正射影像 / DSM / DTM TMS 瓦片 -->
+                <el-dropdown
+                    v-if="row.status === 'SUCCESS' && hasAny2DTiles(row)"
+                    trigger="click"
+                    @command="(type) => flyToCesiumViewer(row, type)"
+                >
+                    <el-button link type="primary">
+                        二维瓦片
+                        <el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                    </el-button>
+                    <template #dropdown>
+                        <el-dropdown-menu>
+                            <el-dropdown-item
+                                command="ortho_tiles"
+                                :disabled="Boolean(row.artifacts && !row.artifacts.orthophotoTiles)"
+                            >
+                                二维正射瓦片（DOM）
+                            </el-dropdown-item>
+                            <el-dropdown-item
+                                command="dsm_tiles"
+                                :disabled="!row.artifacts?.dsmTiles"
+                            >
+                                表面高程着色（DSM）
+                            </el-dropdown-item>
+                            <el-dropdown-item
+                                command="dtm_tiles"
+                                :disabled="!row.artifacts?.dtmTiles"
+                            >
+                                裸地高程着色（DTM）
+                            </el-dropdown-item>
+                        </el-dropdown-menu>
+                    </template>
+                </el-dropdown>
+
+                <!-- 中文质检报告 -->
+                <el-button
+                    v-if="row.status === 'SUCCESS' && row.odmUuid"
+                    link
+                    type="primary"
+                    @click="openChineseReport(row)"
+                >
+                    质检报告
+                </el-button>
+
                 <!-- 查看日志 -->
                 <el-button link type="primary" @click="openLogsDialog(row)">
                     日志
@@ -692,7 +736,7 @@ const columns = [
     {
         prop: 'operation',
         label: '操作',
-        width: 270,
+        width: 410,
         fixed: 'right',
         align: 'center'
     }
@@ -876,6 +920,17 @@ const openOptionsSnapshotDialog = async (row) => {
     await loadEngineOptions(false);
 };
 
+const openChineseReport = (row) => {
+    if (!row?.id) return;
+    const routeData = router.resolve({
+        path: '/reconstruction-report',
+        query: {
+            id: row.id,
+        },
+    });
+    window.open(routeData.href, '_blank');
+};
+
 const handleFileSelected = (uploadFile) => {
     selectedFile.value = uploadFile.raw;
     if (!form.name && uploadFile.name) {
@@ -941,14 +996,27 @@ const submitCreateTask = async () => {
     }
 };
 
-// 跳转到 Cesium 全景漫游 (在新标签页打开，保持列表状态)
-// type: model = 倾斜模型 3D Tiles，pointcloud = 三维点云，gltf = 带纹理单体模型
+// 判断任务是否具备可查看的二维 TMS 瓦片
+const hasAny2DTiles = (row) => {
+    if (!row?.odmUuid) return false;
+    if (row.artifacts) {
+        return Boolean(row.artifacts.orthophotoTiles || row.artifacts.dsmTiles || row.artifacts.dtmTiles);
+    }
+    return true;
+};
+
+// 跳转到 Cesium 全景漫游 / 二维瓦片查看 (在新标签页打开，保持列表状态)
+// type: model = 倾斜模型 3D Tiles，pointcloud = 三维点云，gltf = 带纹理单体模型，
+//       ortho_tiles = 二维正射影像瓦片，dsm_tiles = DSM 高程着色瓦片，dtm_tiles = DTM 高程着色瓦片
 const flyToCesiumViewer = (row, type = 'model') => {
     const base = row.odmUuid ? `/api/models/${row.odmUuid}` : '';
     const urls = {
-        model: row.tilesetUrl || (base ? `${base}/3d_tiles/model/tileset.json` : ''),
-        pointcloud: base ? `${base}/3d_tiles/pointcloud/tileset.json` : '',
-        gltf: base ? `${base}/odm_texturing/odm_textured_model_geo.glb` : '',
+        model: row.artifacts?.modelTiles || row.tilesetUrl || (base ? `${base}/3d_tiles/model/tileset.json` : ''),
+        pointcloud: row.artifacts?.pointcloudTiles || (base ? `${base}/3d_tiles/pointcloud/tileset.json` : ''),
+        gltf: row.artifacts?.glb || (base ? `${base}/odm_texturing/odm_textured_model_geo.glb` : ''),
+        ortho_tiles: row.artifacts?.orthophotoTiles || (base ? `${base}/orthophoto_tiles` : ''),
+        dsm_tiles: row.artifacts?.dsmTiles || (base ? `${base}/dsm_tiles` : ''),
+        dtm_tiles: row.artifacts?.dtmTiles || (base ? `${base}/dtm_tiles` : ''),
     };
     const modelUrl = urls[type];
     if (!modelUrl) {
@@ -961,6 +1029,8 @@ const flyToCesiumViewer = (row, type = 'model') => {
             modelUrl,
             modelType: type,
             modelName: row.name,
+            odmUuid: row.odmUuid || '',
+            taskId: row.id || '',
             token: sessionStorage.getItem('token') || '',
         },
     });

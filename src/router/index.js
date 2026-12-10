@@ -99,6 +99,12 @@ const router = createRouter({
             component: () => import('@/pages/cesium/realtimeFlyDemo.vue'),
             meta: { title: '边飞边建实时三维建模仿真' },
         },
+        {
+            name: 'reconstructionReport',
+            path: '/reconstruction-report',
+            component: () => import('@/pages/cesium/reconstructionReport.vue'),
+            meta: { title: '实景三维中文质检报告' },
+        },
         // 官方规范 Catch-all 404 路由：匹配所有未命中路径，彻底消除首屏[VUE_ROUTER_R0004]警告
         // {
         //     path: '/:pathMatch(.*)*',
@@ -196,7 +202,14 @@ router.beforeEach(async (to, from) => {
     };
 
     // 如果是无需登录的白名单路由，直接放行
-    if (to.path === '/ai' || to.path === '/cesium' || to.path === '/cesium2d' || to.path === '/newcesium' || to.path === '/aaa') {
+    if (
+        to.path === '/ai' ||
+        to.path === '/cesium' ||
+        to.path === '/cesium2d' ||
+        to.path === '/newcesium' ||
+        to.path === '/reconstruction-report' ||
+        to.path === '/aaa'
+    ) {
         return;
     }
     if (to.path === '/login') {

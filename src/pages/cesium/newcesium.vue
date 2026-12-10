@@ -2,16 +2,71 @@
     <div style="width: 100%; height: 100%; display: flex; position: relative">
         <div id="cesiumContainer1"></div>
 
-        <!-- 实景三维漫游状态工具栏 -->
+        <!-- 实景三维 / 二维瓦片漫游状态工具栏 -->
         <div v-if="isModelPreviewMode" class="model-preview-toolbar">
             <div class="model-preview-title">
-                <span class="model-badge">实景三维</span>
+                <span class="model-badge" :class="{ 'is-2d': is2DTileMode }">
+                    {{ is2DTileMode ? '二维瓦片' : '实景三维' }}
+                </span>
                 <span class="model-name" :title="currentModelName">{{ currentModelName }}</span>
+                <span v-if="currentTypeLabel" class="model-sub-type">{{ currentTypeLabel }}</span>
             </div>
             <div class="model-preview-actions">
                 <el-button size="small" type="primary" :icon="Aim" @click="refocusModel">
-                    聚焦模型
+                    {{ is2DTileMode ? '聚焦范围' : '聚焦模型' }}
                 </el-button>
+                <el-popover
+                    v-if="hasOverlayPanel"
+                    placement="bottom-start"
+                    :width="310"
+                    trigger="click"
+                >
+                    <template #reference>
+                        <el-button size="small" type="success" plain :icon="Operation">
+                            图层叠加
+                        </el-button>
+                    </template>
+                    <div class="overlay-layer-panel">
+                        <div class="overlay-panel-title">同任务关联成果叠加</div>
+                        <div
+                            v-for="item in tmsOverlayList"
+                            :key="item.key"
+                            class="overlay-layer-item"
+                        >
+                            <div class="overlay-item-row">
+                                <span class="overlay-item-label">{{ item.label }}</span>
+                                <el-switch
+                                    :model-value="item.enabled"
+                                    :disabled="!item.url || item.loading"
+                                    size="small"
+                                    @change="(val) => toggleTmsOverlay(item.key, val)"
+                                />
+                            </div>
+                            <div v-if="item.enabled" class="overlay-slider-row">
+                                <span class="slider-label">透明度</span>
+                                <el-slider
+                                    :model-value="Math.round(item.alpha * 100)"
+                                    :min="10"
+                                    :max="100"
+                                    :step="5"
+                                    size="small"
+                                    @input="(val) => changeTmsOverlayAlpha(item.key, val)"
+                                />
+                            </div>
+                        </div>
+                        <div v-if="shotsLayerState.url" class="overlay-layer-item overlay-shots-item">
+                            <div class="overlay-item-row">
+                                <span class="overlay-item-label">航拍相机点位与轨迹</span>
+                                <el-switch
+                                    :model-value="shotsLayerState.enabled"
+                                    :disabled="shotsLayerState.loading"
+                                    size="small"
+                                    @change="toggleShotsOverlay"
+                                />
+                            </div>
+                        </div>
+                    </div>
+                </el-popover>
                 <el-button size="small" :icon="Refresh" @click="reloadModel">
                     重载
                 </el-button>
@@ -55,9 +110,9 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, getCurrentInstance, watch, onBeforeUnmount } from 'vue';
+import { ref, reactive, computed, onMounted, onUnmounted, getCurrentInstance, watch, onBeforeUnmount } from 'vue';
 import { ElMessage } from 'element-plus';
-import { Aim, Refresh, Back } from '@element-plus/icons-vue';
+import { Aim, Refresh, Back, Operation } from '@element-plus/icons-vue';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { createDroneFrustum, calculateRouteInfo } from '@/assets/js/common';
@@ -87,12 +142,20 @@ const {
     initCesium,
 } = useCesiumViewer('cesiumContainer1');
 
-// 使用实景三维与 3D Tiles 专属 composable
+// 使用实景三维、二维瓦片与航拍点位管控 composable
 const {
     loadedTilesets,
     loadModel,
     unloadAllModels,
     flyToModel,
+    loadTmsLayer,
+    flyToTmsLayer,
+    setTmsLayerAlpha,
+    setTmsLayerVisible,
+    unloadTmsLayer,
+    unloadAllTmsLayers,
+    loadShotsLayer,
+    unloadShotsLayer,
 } = useCesiumModels();
 
 // 陀螺仪所需数据
@@ -117,16 +180,148 @@ const rules = {
     ],
 };
 
-// 实景三维漫游相关状态
-const isModelPreviewMode = ref(!!route.query.modelUrl);
+// 实景三维 / 二维瓦片漫游相关状态
+const TMS_LAYER_TYPES = ['ortho_tiles', 'dsm_tiles', 'dtm_tiles'];
+const isTmsType = (type) => TMS_LAYER_TYPES.includes(type);
+
+const isModelPreviewMode = ref(Boolean(route.query.modelUrl || route.query.odmUuid));
 const currentModelName = ref(decodeURIComponent(route.query.modelName || '实景三维模型'));
-// 成果类型：model = 3D Tiles 倾斜模型，pointcloud = 三维点云，gltf = 带纹理单体模型
+// 成果类型：model = 3D Tiles 倾斜模型，pointcloud = 三维点云，gltf = 带纹理单体模型，
+//          ortho_tiles = 二维正射瓦片，dsm_tiles = DSM 高程瓦片，dtm_tiles = DTM 高程瓦片
 const currentModelType = ref(route.query.modelType || 'model');
+const is2DTileMode = computed(() => isTmsType(currentModelType.value));
 
 const MODEL_TYPE_LABELS = {
     model: '倾斜模型',
     pointcloud: '三维点云',
     gltf: '带纹理模型',
+    ortho_tiles: '二维正射瓦片',
+    dsm_tiles: 'DSM 高程着色',
+    dtm_tiles: 'DTM 裸地着色',
+};
+const currentTypeLabel = computed(() => MODEL_TYPE_LABELS[currentModelType.value] || '');
+
+// 将 /api/... 相对路径解析为实际可访问的后端静态地址（兼容开发与生产环境）
+const resolveAssetUrl = (url) => {
+    if (!url) return '';
+    if (url.startsWith('http://') || url.startsWith('https://')) return url;
+    const proxyBase = import.meta.env.VITE_PROXY_DOMAIN || '';
+    if (proxyBase && /^https?:\/\//.test(proxyBase)) {
+        const origin = proxyBase.replace(/\/api\/?$/, '');
+        return `${origin}${url.startsWith('/') ? url : `/${url}`}`;
+    }
+    return url;
+};
+
+const extractOdmUuidFromUrl = (url) => {
+    if (!url || typeof url !== 'string') return '';
+    const match = url.match(/\/models\/([^/?#]+)\//);
+    return match ? decodeURIComponent(match[1]) : '';
+};
+
+const tmsOverlayState = reactive({
+    ortho_tiles: { key: 'ortho_tiles', label: '二维正射瓦片 (DOM)', dir: 'orthophoto_tiles', url: '', enabled: false, alpha: 1.0, loading: false },
+    dsm_tiles: { key: 'dsm_tiles', label: '表面高程着色 (DSM)', dir: 'dsm_tiles', url: '', enabled: false, alpha: 0.7, loading: false },
+    dtm_tiles: { key: 'dtm_tiles', label: '裸地高程着色 (DTM)', dir: 'dtm_tiles', url: '', enabled: false, alpha: 0.7, loading: false },
+});
+
+const shotsLayerState = reactive({
+    url: '',
+    enabled: false,
+    loading: false,
+});
+
+const tmsOverlayList = computed(() =>
+    TMS_LAYER_TYPES.map((k) => tmsOverlayState[k]).filter((item) => Boolean(item.url))
+);
+const hasOverlayPanel = computed(() => tmsOverlayList.value.length > 0 || Boolean(shotsLayerState.url));
+
+/**
+ * 探测同任务关联的二维瓦片与航拍点位资源（无刷新即可叠加控制）
+ */
+const discoverTaskOverlayAssets = async (odmUuid, primaryType, primaryUrl) => {
+    if (!odmUuid && !primaryUrl) return;
+    const uuid = odmUuid || extractOdmUuidFromUrl(primaryUrl);
+    if (!uuid) return;
+
+    const base = `/api/models/${encodeURIComponent(uuid)}`;
+    const probeExists = async (relPath) => {
+        try {
+            const res = await fetch(resolveAssetUrl(relPath), { method: 'HEAD' });
+            return res.ok;
+        } catch {
+            return false;
+        }
+    };
+
+    const [hasOrtho, hasDsm, hasDtm, hasShots] = await Promise.all([
+        primaryType === 'ortho_tiles' ? Promise.resolve(true) : probeExists(`${base}/orthophoto_tiles/tilemapresource.xml`),
+        primaryType === 'dsm_tiles' ? Promise.resolve(true) : probeExists(`${base}/dsm_tiles/tilemapresource.xml`),
+        primaryType === 'dtm_tiles' ? Promise.resolve(true) : probeExists(`${base}/dtm_tiles/tilemapresource.xml`),
+        probeExists(`${base}/odm_report/shots.geojson`),
+    ]);
+
+    tmsOverlayState.ortho_tiles.url = hasOrtho ? resolveAssetUrl(`${base}/orthophoto_tiles`) : '';
+    tmsOverlayState.dsm_tiles.url = hasDsm ? resolveAssetUrl(`${base}/dsm_tiles`) : '';
+    tmsOverlayState.dtm_tiles.url = hasDtm ? resolveAssetUrl(`${base}/dtm_tiles`) : '';
+    shotsLayerState.url = hasShots ? resolveAssetUrl(`${base}/odm_report/shots.geojson`) : '';
+};
+
+const toggleTmsOverlay = async (layerKey, checked) => {
+    const item = tmsOverlayState[layerKey];
+    if (!item || !viewer.value || !item.url) return;
+
+    item.loading = true;
+    try {
+        if (checked) {
+            await loadTmsLayer(viewer.value, {
+                id: layerKey,
+                name: item.label,
+                url: item.url,
+                alpha: item.alpha,
+                show: true,
+            });
+            item.enabled = true;
+            if (!isTmsType(currentModelType.value)) {
+                setTmsLayerAlpha(viewer.value, layerKey, item.alpha);
+            }
+        } else {
+            unloadTmsLayer(viewer.value, layerKey);
+            item.enabled = false;
+        }
+    } catch (err) {
+        item.enabled = false;
+        ElMessage.error(`切换图层【${item.label}】失败: ${err.message}`);
+    } finally {
+        item.loading = false;
+    }
+};
+
+const changeTmsOverlayAlpha = (layerKey, percentVal) => {
+    const item = tmsOverlayState[layerKey];
+    if (!item || !viewer.value) return;
+    const alpha = Math.max(0.1, Math.min(1, Number(percentVal) / 100));
+    item.alpha = alpha;
+    setTmsLayerAlpha(viewer.value, layerKey, alpha);
+};
+
+const toggleShotsOverlay = async (checked) => {
+    if (!viewer.value || !shotsLayerState.url) return;
+    shotsLayerState.loading = true;
+    try {
+        if (checked) {
+            await loadShotsLayer(viewer.value, shotsLayerState.url);
+            shotsLayerState.enabled = true;
+        } else {
+            unloadShotsLayer(viewer.value);
+            shotsLayerState.enabled = false;
+        }
+    } catch (err) {
+        shotsLayerState.enabled = false;
+        ElMessage.error(`加载航拍相机点位失败: ${err.message}`);
+    } finally {
+        shotsLayerState.loading = false;
+    }
 };
 
 /**
@@ -191,55 +386,80 @@ const resolveGltfModelMatrix = async (glbUrl) => {
     return null;
 };
 
-const handleLoadReconstructionTileset = async ({ name, url, type }) => {
+const handleLoadReconstructionTileset = async ({ name, url, type, odmUuid }) => {
     if (!viewer.value) {
         ElMessage.warning('Cesium 地图尚未初始化完成，请稍候');
         return;
     }
     currentModelName.value = name || '实景三维模型';
     currentModelType.value = type || currentModelType.value || 'model';
-    // 兼容绝对与相对地址
-    const targetUrl = url.startsWith('http') ? url : `http://127.0.0.1:3001${url}`;
-    console.log('开始通过 useCesiumModels 加载实景三维成果:', {
+    const targetUrl = resolveAssetUrl(url);
+    console.log('开始通过 useCesiumModels 加载航测成果:', {
         name,
         type: currentModelType.value,
         targetUrl,
     });
 
     try {
-        // 先卸载已有的旧模型
+        // 先卸载已有的旧模型与二维瓦片图层，重置叠加状态
         unloadAllModels(viewer.value);
+        unloadAllTmsLayers(viewer.value);
+        unloadShotsLayer(viewer.value);
+        TMS_LAYER_TYPES.forEach((k) => {
+            tmsOverlayState[k].enabled = false;
+        });
+        shotsLayerState.enabled = false;
 
-        // glTF 是局部坐标模型，借用同任务倾斜模型的变换矩阵摆放到位
-        const extraOptions = {};
-        if (currentModelType.value === 'gltf') {
-            const modelMatrix = await resolveGltfModelMatrix(targetUrl);
-            if (modelMatrix) extraOptions.modelMatrix = modelMatrix;
+        if (isTmsType(currentModelType.value)) {
+            const activeItem = tmsOverlayState[currentModelType.value];
+            if (activeItem) {
+                activeItem.url = targetUrl;
+                activeItem.alpha = 1.0;
+                activeItem.enabled = true;
+            }
+            await loadTmsLayer(viewer.value, {
+                id: currentModelType.value,
+                name: MODEL_TYPE_LABELS[currentModelType.value] || currentModelName.value,
+                url: targetUrl,
+                alpha: 1.0,
+                show: true,
+            });
+            await flyToTmsLayer(viewer.value, currentModelType.value, 1.5);
+        } else {
+            // glTF 是局部坐标模型，借用同任务倾斜模型的变换矩阵摆放到位
+            const extraOptions = {};
+            if (currentModelType.value === 'gltf') {
+                const modelMatrix = await resolveGltfModelMatrix(targetUrl);
+                if (modelMatrix) extraOptions.modelMatrix = modelMatrix;
+            }
+
+            // 通过 Hook 加载成果：3D Tiles / 点云 / glTF
+            await loadModel(
+                viewer.value,
+                {
+                    id: 'reconstruction_model',
+                    name: currentModelName.value,
+                    url: targetUrl,
+                    type: currentModelType.value,
+                    heightOffset: 0,
+                },
+                extraOptions
+            );
+
+            // 缩放并平滑聚焦到成果倾斜视角
+            await flyToModel(viewer.value, 'reconstruction_model', 2);
         }
 
-        // 通过 Hook 加载成果：3D Tiles / 点云 / glTF
-        await loadModel(
-            viewer.value,
-            {
-                id: 'reconstruction_model',
-                name: currentModelName.value,
-                url: targetUrl,
-                type: currentModelType.value,
-                heightOffset: 0,
-            },
-            extraOptions
-        );
-
-        // 缩放并平滑聚焦到成果倾斜视角
-        await flyToModel(viewer.value, 'reconstruction_model', 2);
+        // 后台静默探测同任务可用关联图层（二维正射 / DSM / DTM / 航拍点位）
+        discoverTaskOverlayAssets(odmUuid, currentModelType.value, targetUrl);
 
         // 确保主动触发重绘
         viewer.value.scene.requestRender();
-        const label = MODEL_TYPE_LABELS[currentModelType.value] || '实景三维成果';
-        ElMessage.success(`${label}【${name}】已成功加载并贴地聚焦！`);
+        const label = MODEL_TYPE_LABELS[currentModelType.value] || '航测成果';
+        ElMessage.success(`${label}【${name}】已成功加载并聚焦！`);
     } catch (err) {
-        console.error('加载实景三维成果异常:', err);
-        const label = MODEL_TYPE_LABELS[currentModelType.value] || '实景三维成果';
+        console.error('加载航测成果异常:', err);
+        const label = MODEL_TYPE_LABELS[currentModelType.value] || '航测成果';
         ElMessage.error(`加载${label}失败: ${err.message}`);
     }
 };
@@ -249,7 +469,11 @@ const refocusModel = async () => {
         ElMessage.warning('Cesium 地图尚未初始化完成');
         return;
     }
-    await flyToModel(viewer.value, 'reconstruction_model', 1.5);
+    if (isTmsType(currentModelType.value)) {
+        await flyToTmsLayer(viewer.value, currentModelType.value, 1.2);
+    } else {
+        await flyToModel(viewer.value, 'reconstruction_model', 1.5);
+    }
     viewer.value.scene.requestRender();
 };
 
@@ -263,6 +487,7 @@ const reloadModel = () => {
             name: currentModelName.value,
             url,
             type: route.query.modelType || currentModelType.value,
+            odmUuid: route.query.odmUuid || '',
         });
     }
 };
@@ -1649,8 +1874,9 @@ onMounted(async () => {
             try { name = decodeURIComponent(name); } catch (e) {}
         }
         const modelType = route.query.modelType || 'model';
-        console.log('检测到实景三维成果参数，直接加载并聚焦:', { name, url, modelType });
-        await handleLoadReconstructionTileset({ name, url, type: modelType });
+        const odmUuid = route.query.odmUuid || '';
+        console.log('检测到航测成果参数，直接加载并聚焦:', { name, url, modelType, odmUuid });
+        await handleLoadReconstructionTileset({ name, url, type: modelType, odmUuid });
     } else {
         // 【常规无人机航线规划模式】
         startDrawing();
@@ -1666,9 +1892,11 @@ onUnmounted(() => {
     window.removeEventListener('keydown', handleKeyDown);
     window.removeEventListener('keyup', handleKeyUp);
 
-    // 卸载三维实景模型
+    // 卸载三维实景模型与二维瓦片图层
     if (viewer.value) {
         unloadAllModels(viewer.value);
+        unloadAllTmsLayers(viewer.value);
+        unloadShotsLayer(viewer.value);
     }
 
     // 移除航线动画监听
@@ -1994,6 +2222,16 @@ button:disabled {
     border-radius: 4px;
 }
 
+.model-badge.is-2d {
+    background: var(--el-color-success, #10b981);
+}
+
+.model-sub-type {
+    font-size: 12px;
+    color: var(--el-text-color-secondary, #9ca3af);
+    white-space: nowrap;
+}
+
 .model-name {
     font-size: 13px;
     font-weight: 500;
@@ -2008,5 +2246,56 @@ button:disabled {
     display: flex;
     align-items: center;
     gap: 6px;
+}
+
+.overlay-layer-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.overlay-panel-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--el-text-color-primary);
+    border-bottom: 1px solid var(--el-border-color-lighter);
+    padding-bottom: 6px;
+}
+
+.overlay-layer-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 4px 0;
+}
+
+.overlay-shots-item {
+    border-top: 1px dashed var(--el-border-color-lighter);
+    padding-top: 8px;
+}
+
+.overlay-item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.overlay-item-label {
+    font-size: 12px;
+    color: var(--el-text-color-regular);
+}
+
+.overlay-slider-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding-left: 4px;
+}
+
+.slider-label {
+    font-size: 11px;
+    color: var(--el-text-color-secondary);
+    white-space: nowrap;
 }
 </style>
