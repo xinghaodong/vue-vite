@@ -21,40 +21,33 @@ export function useCesiumModels() {
 
     /**
      * 应用真实地形高程与用户偏移，使实景三维模型严丝合缝贴合地表
-     * @param {Cesium.Viewer} viewer 
-     * @param {Cesium.Cesium3DTileset} tileset 
+     * 首次调用会记录原始中心与基准矩阵，后续切换地形或拖拽微调滑块时可无漂移重算。
+     * @param {Cesium.Viewer} viewer
+     * @param {Cesium.Cesium3DTileset|Cesium.Model} tileset
      * @param {number} [additionalOffset=0] 自定义垂直微调偏移 (米)
      */
     const applyHeightOffset = async (viewer, tileset, additionalOffset = 0) => {
         if (!viewer || !tileset) return;
-        const boundingSphere = tileset.boundingSphere;
-        if (!boundingSphere) return;
 
-        const cartographic = Cesium.Cartographic.fromCartesian(boundingSphere.center);
-        let terrainHeight = viewer.scene.globe.getHeight(cartographic);
-
-        // 如果开启了 Cesium 真实地形，尝试采样更精细的网格高程
-        if (viewer.terrainProvider && viewer.terrainProvider.availability) {
-            try {
-                const [updatedCarto] = await Cesium.sampleTerrainMostDetailed(viewer.terrainProvider, [cartographic]);
-                if (updatedCarto && updatedCarto.height !== undefined) {
-                    terrainHeight = updatedCarto.height;
-                }
-            } catch (e) {
-                console.warn('获取精确地形高程失败，使用地表投影高度:', e);
-            }
+        if (!tileset._baseCenterCartesian) {
+            const boundingSphere = tileset.boundingSphere;
+            if (!boundingSphere) return;
+            tileset._baseCenterCartesian = Cesium.Cartesian3.clone(boundingSphere.center);
+            tileset._baseCenterCartographic = Cesium.Cartographic.fromCartesian(boundingSphere.center);
+            tileset._baseModelMatrix = tileset.modelMatrix
+                ? Cesium.Matrix4.clone(tileset.modelMatrix, new Cesium.Matrix4())
+                : Cesium.Matrix4.clone(Cesium.Matrix4.IDENTITY, new Cesium.Matrix4());
         }
 
-        if (terrainHeight === undefined || terrainHeight === null) {
-            terrainHeight = 0;
-        }
+        const cartographic = Cesium.Cartographic.clone(tileset._baseCenterCartographic);
+        const terrainHeight = await sampleGroundHeight(viewer, cartographic);
 
-        // 计算需要调整的总偏移量：目标高度(地形高程 + 附加偏移) - 模型原始中心高度
+        // 计算需要调整的总偏移量：目标高度(地形高程 + 附加偏移) - 模型初始中心高度
         const totalOffset = terrainHeight - cartographic.height + additionalOffset;
 
         if (Math.abs(totalOffset) > 0.01) {
-            // 在模型中心点构建局部东-北-天 (ENU) 坐标系进行垂直方向平移
-            const enuMatrix = Cesium.Transforms.eastNorthUpToFixedFrame(boundingSphere.center);
+            // 在模型初始中心点构建局部东-北-天 (ENU) 坐标系进行垂直方向平移
+            const enuMatrix = Cesium.Transforms.eastNorthUpToFixedFrame(tileset._baseCenterCartesian);
             const localTranslation = new Cesium.Cartesian3(0.0, 0.0, totalOffset);
             const worldTranslation = Cesium.Matrix4.multiplyByPointAsVector(
                 enuMatrix,
@@ -62,14 +55,32 @@ export function useCesiumModels() {
                 new Cesium.Cartesian3()
             );
 
-            // 与已有模型矩阵组合（glTF 的 modelMatrix 承载了地理摆放，不能直接覆盖）
             const translationMatrix = Cesium.Matrix4.fromTranslation(worldTranslation);
-            const currentMatrix = tileset.modelMatrix
-                ? Cesium.Matrix4.clone(tileset.modelMatrix, new Cesium.Matrix4())
-                : Cesium.Matrix4.clone(Cesium.Matrix4.IDENTITY, new Cesium.Matrix4());
-            const modelMatrix = Cesium.Matrix4.multiply(translationMatrix, currentMatrix, new Cesium.Matrix4());
+            const modelMatrix = Cesium.Matrix4.multiply(
+                translationMatrix,
+                tileset._baseModelMatrix,
+                new Cesium.Matrix4()
+            );
             tileset.modelMatrix = modelMatrix;
             tileset.initialModelMatrix = Cesium.Matrix4.clone(modelMatrix, new Cesium.Matrix4());
+        } else {
+            const restored = Cesium.Matrix4.clone(tileset._baseModelMatrix, new Cesium.Matrix4());
+            tileset.modelMatrix = restored;
+            tileset.initialModelMatrix = Cesium.Matrix4.clone(restored, new Cesium.Matrix4());
+        }
+        viewer.scene.requestRender();
+    };
+
+    /**
+     * 当地形切换或手动调整垂直偏移时，重新贴合所有已加载的三维成果
+     */
+    const reapplyAllModelsHeightOffset = async (viewer, additionalOffset = 0) => {
+        if (!viewer) return;
+        const models = Object.values(loadedTilesets.value);
+        for (const primitive of models) {
+            if (primitive && !primitive.isDestroyed?.()) {
+                await applyHeightOffset(viewer, primitive, additionalOffset);
+            }
         }
     };
 
@@ -450,6 +461,143 @@ export function useCesiumModels() {
         viewer?.scene?.requestRender();
     };
 
+    /**
+     * 构建「本地高精 Quantized-Mesh 地形 + 全球 Cesium World Terrain」无缝混合地形 Provider：
+     * - 仅在对齐后的局部瓦片安全边界内且层级 >= minZoom 时使用本地静态 .terrain；
+     * - 其余区域与远景缩放透传全球地形，避免全球塌陷及边界 0m 悬崖。
+     */
+    const createHybridTerrainProvider = (worldTerrain, localTerrain, extentMeta) => {
+        const bounds = extentMeta?.bounds;
+        if (!Array.isArray(bounds) || bounds.length < 4) {
+            return localTerrain;
+        }
+        const [sw, ss, se, sn] = bounds.map(Number);
+        const rectRad = Cesium.Rectangle.fromDegrees(sw, ss, se, sn);
+        const minZoom = Number(extentMeta?.minZoom ?? 16);
+        const maxZoom = Number(extentMeta?.maxZoom ?? 21);
+        const eps = 1e-9;
+
+        const isInsideLocalTile = (x, y, level) => {
+            if (level < minZoom || level > maxZoom) return false;
+            const tileRect = localTerrain.tilingScheme.tileXYToRectangle(x, y, level);
+            return (
+                tileRect.west >= rectRad.west - eps &&
+                tileRect.east <= rectRad.east + eps &&
+                tileRect.south >= rectRad.south - eps &&
+                tileRect.north <= rectRad.north + eps
+            );
+        };
+
+        const worldAvail = worldTerrain?.availability;
+        const localAvail = localTerrain?.availability;
+        const hybridAvailability = {
+            computeMaximumLevelAtPosition: (position) => {
+                if (localAvail && Cesium.Rectangle.contains(rectRad, position)) {
+                    const lvl = localAvail.computeMaximumLevelAtPosition(position);
+                    if (lvl >= minZoom) return Math.min(lvl, maxZoom);
+                }
+                return worldAvail ? worldAvail.computeMaximumLevelAtPosition(position) : 0;
+            },
+            computeBestAvailableLevelOverRectangle: (rectangle) => {
+                if (
+                    localAvail &&
+                    rectangle.west >= rectRad.west - eps &&
+                    rectangle.east <= rectRad.east + eps &&
+                    rectangle.south >= rectRad.south - eps &&
+                    rectangle.north <= rectRad.north + eps
+                ) {
+                    return Math.min(localAvail.computeBestAvailableLevelOverRectangle(rectangle), maxZoom);
+                }
+                return worldAvail ? worldAvail.computeBestAvailableLevelOverRectangle(rectangle) : 0;
+            },
+            isTileAvailable: (level, x, y) => {
+                if (isInsideLocalTile(x, y, level) && localAvail) {
+                    return localAvail.isTileAvailable(level, x, y);
+                }
+                return worldAvail ? worldAvail.isTileAvailable(level, x, y) : false;
+            },
+        };
+
+        return {
+            get errorEvent() {
+                return worldTerrain.errorEvent;
+            },
+            get credit() {
+                return localTerrain.credit || worldTerrain.credit;
+            },
+            get tilingScheme() {
+                return worldTerrain.tilingScheme;
+            },
+            get availability() {
+                return hybridAvailability;
+            },
+            get hasWaterMask() {
+                return false;
+            },
+            get hasVertexNormals() {
+                return Boolean(worldTerrain.hasVertexNormals && localTerrain.hasVertexNormals);
+            },
+            getLevelMaximumGeometricError: (level) => {
+                return worldTerrain.getLevelMaximumGeometricError(level);
+            },
+            getTileDataAvailable: (x, y, level) => {
+                if (isInsideLocalTile(x, y, level)) {
+                    return localTerrain.getTileDataAvailable(x, y, level);
+                }
+                return worldTerrain.getTileDataAvailable(x, y, level);
+            },
+            loadTileDataAvailability: (x, y, level) => {
+                if (isInsideLocalTile(x, y, level) && typeof localTerrain.loadTileDataAvailability === 'function') {
+                    return localTerrain.loadTileDataAvailability(x, y, level);
+                }
+                if (typeof worldTerrain.loadTileDataAvailability === 'function') {
+                    return worldTerrain.loadTileDataAvailability(x, y, level);
+                }
+                return undefined;
+            },
+            requestTileGeometry: (x, y, level, request) => {
+                if (isInsideLocalTile(x, y, level) && localTerrain.getTileDataAvailable(x, y, level)) {
+                    return localTerrain.requestTileGeometry(x, y, level, request);
+                }
+                return worldTerrain.requestTileGeometry(x, y, level, request);
+            },
+        };
+    };
+
+    /**
+     * 挂载本地 Quantized-Mesh 地形并与全球地形无缝融合
+     */
+    const applyLocalTerrain = async (viewer, worldTerrain, terrainUrl, extentUrl) => {
+        if (!viewer || !terrainUrl) return null;
+        let extentMeta = null;
+        if (extentUrl) {
+            try {
+                const res = await fetch(extentUrl);
+                if (res.ok) extentMeta = await res.json();
+            } catch {}
+        }
+
+        const localTerrain = await Cesium.CesiumTerrainProvider.fromUrl(terrainUrl, {
+            requestVertexNormals: true,
+        });
+
+        const nextProvider = worldTerrain
+            ? createHybridTerrainProvider(worldTerrain, localTerrain, extentMeta)
+            : localTerrain;
+        viewer.terrainProvider = nextProvider;
+        viewer.scene.requestRender();
+        return extentMeta;
+    };
+
+    /**
+     * 恢复默认的 Cesium 全球地形
+     */
+    const restoreWorldTerrain = (viewer, worldTerrain) => {
+        if (!viewer || !worldTerrain) return;
+        viewer.terrainProvider = worldTerrain;
+        viewer.scene.requestRender();
+    };
+
     return {
         loadedTilesets,
         currentActiveModelId,
@@ -460,6 +608,7 @@ export function useCesiumModels() {
         unloadAllModels,
         flyToModel,
         applyHeightOffset,
+        reapplyAllModelsHeightOffset,
         loadTmsLayer,
         flyToTmsLayer,
         setTmsLayerAlpha,
@@ -468,5 +617,7 @@ export function useCesiumModels() {
         unloadAllTmsLayers,
         loadShotsLayer,
         unloadShotsLayer,
+        applyLocalTerrain,
+        restoreWorldTerrain,
     };
 }

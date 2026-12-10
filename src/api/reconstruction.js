@@ -29,6 +29,23 @@ export function getReconstructionReport(id) {
 }
 
 /**
+ * 手动或补齐生成离线 Quantized-Mesh 地形瓦片
+ */
+export function generateReconstructionTerrain(id, force = false) {
+    return oPost(`/reconstruction/terrain/${id}/generate`, null, {
+        params: force ? { force: '1' } : {},
+        timeout: 10 * 60 * 1000,
+    });
+}
+
+/**
+ * 鼠标悬停单点查询 DTM / DSM / 地物净高
+ */
+export function sampleReconstructionDem(odmUuid, lon, lat) {
+    return oGet(`/reconstruction/dem-sample/${encodeURIComponent(odmUuid)}`, { lon, lat });
+}
+
+/**
  * 手动取消正在进行的建模任务
  */
 export function cancelReconstructionTask(id) {

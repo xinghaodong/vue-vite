@@ -8,17 +8,33 @@
                 <span class="model-badge" :class="{ 'is-2d': is2DTileMode }">
                     {{ is2DTileMode ? '二维瓦片' : '实景三维' }}
                 </span>
-                <span class="model-name" :title="currentModelName">{{ currentModelName }}</span>
+                <el-select
+                    v-if="completedTaskList.length > 0"
+                    :model-value="activeOdmUuid"
+                    size="small"
+                    filterable
+                    placeholder="切换测区任务"
+                    style="width: 190px"
+                    @change="handleSwitchPreviewTask"
+                >
+                    <el-option
+                        v-for="t in completedTaskList"
+                        :key="t.odmUuid"
+                        :label="t.name"
+                        :value="t.odmUuid"
+                    />
+                </el-select>
+                <span v-else class="model-name" :title="currentModelName">{{ currentModelName }}</span>
                 <span v-if="currentTypeLabel" class="model-sub-type">{{ currentTypeLabel }}</span>
             </div>
             <div class="model-preview-actions">
                 <el-button size="small" type="primary" :icon="Aim" @click="refocusModel">
-                    {{ is2DTileMode ? '聚焦范围' : '聚焦模型' }}
+                    {{ hasAnyLoaded3DModel ? '聚焦模型' : '聚焦范围' }}
                 </el-button>
                 <el-popover
                     v-if="hasOverlayPanel"
                     placement="bottom-start"
-                    :width="310"
+                    :width="340"
                     trigger="click"
                 >
                     <template #reference>
@@ -27,32 +43,87 @@
                         </el-button>
                     </template>
                     <div class="overlay-layer-panel">
-                        <div class="overlay-panel-title">同任务关联成果叠加</div>
-                        <div
-                            v-for="item in tmsOverlayList"
-                            :key="item.key"
-                            class="overlay-layer-item"
-                        >
-                            <div class="overlay-item-row">
-                                <span class="overlay-item-label">{{ item.label }}</span>
-                                <el-switch
-                                    :model-value="item.enabled"
-                                    :disabled="!item.url || item.loading"
-                                    size="small"
-                                    @change="(val) => toggleTmsOverlay(item.key, val)"
-                                />
+                        <div v-if="modelOverlayList.length > 0" class="overlay-group-block">
+                            <div class="overlay-panel-title">三维实景成果叠加</div>
+                            <div
+                                v-for="m in modelOverlayList"
+                                :key="m.key"
+                                class="overlay-layer-item"
+                            >
+                                <div class="overlay-item-row">
+                                    <span class="overlay-item-label">{{ m.label }}</span>
+                                    <el-switch
+                                        :model-value="m.enabled"
+                                        :disabled="!m.url || m.loading"
+                                        size="small"
+                                        @change="(val) => toggle3DOverlay(m.key, val)"
+                                    />
+                                </div>
                             </div>
-                            <div v-if="item.enabled" class="overlay-slider-row">
-                                <span class="slider-label">透明度</span>
+                            <div v-if="hasAnyLoaded3DModel" class="overlay-layer-item">
+                                <div class="overlay-item-row">
+                                    <span class="slider-label">三维模型高度微调 ({{ modelHeightOffset >= 0 ? '+' : '' }}{{ modelHeightOffset.toFixed(1) }}m)</span>
+                                    <el-button link type="primary" size="small" @click="resetModelHeightOffset">
+                                        贴地归零
+                                    </el-button>
+                                </div>
                                 <el-slider
-                                    :model-value="Math.round(item.alpha * 100)"
-                                    :min="10"
-                                    :max="100"
-                                    :step="5"
+                                    v-model="modelHeightOffset"
+                                    :min="-20"
+                                    :max="20"
+                                    :step="0.2"
                                     size="small"
-                                    @input="(val) => changeTmsOverlayAlpha(item.key, val)"
+                                    @input="handleModelHeightOffsetChange"
                                 />
                             </div>
+                        </div>
+
+                        <div v-if="tmsOverlayList.length > 0" class="overlay-group-block">
+                            <div class="overlay-panel-title">二维地图瓦片叠加</div>
+                            <div
+                                v-for="item in tmsOverlayList"
+                                :key="item.key"
+                                class="overlay-layer-item"
+                            >
+                                <div class="overlay-item-row">
+                                    <span class="overlay-item-label">{{ item.label }}</span>
+                                    <el-switch
+                                        :model-value="item.enabled"
+                                        :disabled="!item.url || item.loading"
+                                        size="small"
+                                        @change="(val) => toggleTmsOverlay(item.key, val)"
+                                    />
+                                </div>
+                                <div v-if="item.enabled" class="overlay-slider-row">
+                                    <span class="slider-label">透明度</span>
+                                    <el-slider
+                                        :model-value="Math.round(item.alpha * 100)"
+                                        :min="10"
+                                        :max="100"
+                                        :step="5"
+                                        size="small"
+                                        @input="(val) => changeTmsOverlayAlpha(item.key, val)"
+                                    />
+                                </div>
+                            </div>
+                        </div>
+
+                        <div v-if="terrainState.dtmUrl || terrainState.dsmUrl" class="overlay-layer-item overlay-shots-item">
+                            <div class="overlay-item-row">
+                                <span class="overlay-item-label">局部高精三维地形</span>
+                                <span v-if="terrainState.loading" class="slider-label">切换中...</span>
+                            </div>
+                            <el-radio-group
+                                :model-value="terrainState.mode"
+                                :disabled="terrainState.loading"
+                                size="small"
+                                class="terrain-radio-group"
+                                @change="switchTerrainMode"
+                            >
+                                <el-radio-button value="world">全球</el-radio-button>
+                                <el-radio-button v-if="terrainState.dtmUrl" value="dtm">裸地 (DTM)</el-radio-button>
+                                <el-radio-button v-if="terrainState.dsmUrl" value="dsm">表面 (DSM)</el-radio-button>
+                            </el-radio-group>
                         </div>
                         <div v-if="shotsLayerState.url" class="overlay-layer-item overlay-shots-item">
                             <div class="overlay-item-row">
@@ -99,6 +170,23 @@
                 <span class="altitude-info-label">ASL (正高海拔)</span>
                 <span class="altitude-info-value asl">{{ cursorASL }} m</span>
             </div>
+            <template v-if="demHoverEnabled">
+                <div class="altitude-info-divider"></div>
+                <div class="altitude-info-item">
+                    <span class="altitude-info-label">地面 (DTM)</span>
+                    <span class="altitude-info-value dtm">{{ cursorDtm }}</span>
+                </div>
+                <div class="altitude-info-divider"></div>
+                <div class="altitude-info-item">
+                    <span class="altitude-info-label">表面 (DSM)</span>
+                    <span class="altitude-info-value dsm">{{ cursorDsm }}</span>
+                </div>
+                <div class="altitude-info-divider"></div>
+                <div class="altitude-info-item">
+                    <span class="altitude-info-label">地物净高</span>
+                    <span class="altitude-info-value nhm">{{ cursorNetHeight }}</span>
+                </div>
+            </template>
             <div class="altitude-info-divider"></div>
             <div class="altitude-info-item">
                 <span class="altitude-info-label">俯仰 / 偏航</span>
@@ -121,6 +209,7 @@ import { useRoute } from 'vue-router';
 import { settings } from 'nprogress';
 import { useCesiumViewer } from '@/composables/useCesiumViewer';
 import { useCesiumModels } from '@/composables/useCesiumModels';
+import { sampleReconstructionDem, getReconstructionList } from '@/api/reconstruction';
 
 const { proxy } = getCurrentInstance();
 const route = useRoute();
@@ -132,6 +221,7 @@ window.CESIUM_BASE_URL = './Cesium';
 // 使用封装的 useCesiumViewer composable 统一管控地图实例、全球地形、影像与坐标测量
 const {
     viewer,
+    worldTerrain,
     cursorLon,
     cursorLat,
     cameraHeight,
@@ -142,12 +232,14 @@ const {
     initCesium,
 } = useCesiumViewer('cesiumContainer1');
 
-// 使用实景三维、二维瓦片与航拍点位管控 composable
+// 使用实景三维、二维瓦片、本地地形与航拍点位管控 composable
 const {
     loadedTilesets,
     loadModel,
+    unloadModel,
     unloadAllModels,
     flyToModel,
+    reapplyAllModelsHeightOffset,
     loadTmsLayer,
     flyToTmsLayer,
     setTmsLayerAlpha,
@@ -156,6 +248,8 @@ const {
     unloadAllTmsLayers,
     loadShotsLayer,
     unloadShotsLayer,
+    applyLocalTerrain,
+    restoreWorldTerrain,
 } = useCesiumModels();
 
 // 陀螺仪所需数据
@@ -231,18 +325,89 @@ const shotsLayerState = reactive({
     loading: false,
 });
 
+const terrainState = reactive({
+    mode: 'world', // world | dtm | dsm
+    dtmUrl: '',
+    dsmUrl: '',
+    dtmExtentUrl: '',
+    dsmExtentUrl: '',
+    demBounds: null, // [west, south, east, north] 用于剪枝测区外无效高程采样请求
+    loading: false,
+});
+
+const activeOdmUuid = ref('');
+const demHoverEnabled = ref(false);
+const cursorDtm = ref('--');
+const cursorDsm = ref('--');
+const cursorNetHeight = ref('--');
+
+const MODEL_LAYER_TYPES = ['model', 'pointcloud', 'gltf'];
+const modelOverlayState = reactive({
+    model: { key: 'model', label: '倾斜三维模型 (3D Tiles)', url: '', enabled: false, loading: false },
+    pointcloud: { key: 'pointcloud', label: '三维点云 (PointCloud)', url: '', enabled: false, loading: false },
+    gltf: { key: 'gltf', label: '带纹理单体模型 (glTF)', url: '', enabled: false, loading: false },
+});
+
+const modelHeightOffset = ref(0);
+const completedTaskList = ref([]);
+
+const modelOverlayList = computed(() =>
+    MODEL_LAYER_TYPES.map((k) => modelOverlayState[k]).filter((item) => Boolean(item.url))
+);
+const hasAnyLoaded3DModel = computed(() => Object.keys(loadedTilesets.value).length > 0);
+
 const tmsOverlayList = computed(() =>
     TMS_LAYER_TYPES.map((k) => tmsOverlayState[k]).filter((item) => Boolean(item.url))
 );
-const hasOverlayPanel = computed(() => tmsOverlayList.value.length > 0 || Boolean(shotsLayerState.url));
+const hasOverlayPanel = computed(
+    () =>
+        modelOverlayList.value.length > 0 ||
+        tmsOverlayList.value.length > 0 ||
+        Boolean(terrainState.dtmUrl || terrainState.dsmUrl) ||
+        Boolean(shotsLayerState.url)
+);
 
 /**
- * 探测同任务关联的二维瓦片与航拍点位资源（无刷新即可叠加控制）
+ * 拉取已完成建模任务列表，支持在 Cesium 视窗内直接切换不同测区叠加查看
+ */
+const loadCompletedTaskOptions = async () => {
+    try {
+        const res = await getReconstructionList({ status: 'SUCCESS', page: 1, pageSize: 50 });
+        const data = res?.data || res;
+        const list = Array.isArray(data?.list) ? data.list : [];
+        completedTaskList.value = list.filter((item) => item?.odmUuid);
+    } catch {
+        // 静默回退为显示当前名称
+    }
+};
+
+const handleSwitchPreviewTask = async (nextUuid) => {
+    const task = completedTaskList.value.find((t) => t.odmUuid === nextUuid);
+    if (!task) return;
+    const targetUrl =
+        task.artifacts?.modelTiles ||
+        task.tilesetUrl ||
+        task.artifacts?.orthophotoTiles ||
+        `/api/models/${task.odmUuid}/3d_tiles/model/tileset.json`;
+    const targetType =
+        task.artifacts?.modelTiles || task.tilesetUrl ? 'model' : 'ortho_tiles';
+    await handleLoadReconstructionTileset({
+        name: task.name,
+        url: targetUrl,
+        type: targetType,
+        odmUuid: task.odmUuid,
+        terrain: terrainState.mode === 'dtm' || terrainState.mode === 'dsm' ? terrainState.mode : '',
+    });
+};
+
+/**
+ * 探测同任务关联的二维瓦片、Quantized-Mesh 本地地形与航拍点位资源
  */
 const discoverTaskOverlayAssets = async (odmUuid, primaryType, primaryUrl) => {
     if (!odmUuid && !primaryUrl) return;
     const uuid = odmUuid || extractOdmUuidFromUrl(primaryUrl);
     if (!uuid) return;
+    activeOdmUuid.value = uuid;
 
     const base = `/api/models/${encodeURIComponent(uuid)}`;
     const probeExists = async (relPath) => {
@@ -254,18 +419,192 @@ const discoverTaskOverlayAssets = async (odmUuid, primaryType, primaryUrl) => {
         }
     };
 
-    const [hasOrtho, hasDsm, hasDtm, hasShots] = await Promise.all([
+    const [
+        hasModel3d,
+        hasPointcloud3d,
+        hasGlb3d,
+        hasOrtho,
+        hasDsmTiles,
+        hasDtmTiles,
+        hasShots,
+        hasTerrainDtm,
+        hasTerrainDsm,
+        hasRawDtm,
+        hasRawDsm,
+    ] = await Promise.all([
+        primaryType === 'model' ? Promise.resolve(true) : probeExists(`${base}/3d_tiles/model/tileset.json`),
+        primaryType === 'pointcloud' ? Promise.resolve(true) : probeExists(`${base}/3d_tiles/pointcloud/tileset.json`),
+        primaryType === 'gltf' ? Promise.resolve(true) : probeExists(`${base}/odm_texturing/odm_textured_model_geo.glb`),
         primaryType === 'ortho_tiles' ? Promise.resolve(true) : probeExists(`${base}/orthophoto_tiles/tilemapresource.xml`),
         primaryType === 'dsm_tiles' ? Promise.resolve(true) : probeExists(`${base}/dsm_tiles/tilemapresource.xml`),
         primaryType === 'dtm_tiles' ? Promise.resolve(true) : probeExists(`${base}/dtm_tiles/tilemapresource.xml`),
         probeExists(`${base}/odm_report/shots.geojson`),
+        probeExists(`${base}/terrain_tiles/dtm/layer.json`),
+        probeExists(`${base}/terrain_tiles/dsm/layer.json`),
+        probeExists(`${base}/odm_dem/dtm.tif`),
+        probeExists(`${base}/odm_dem/dsm.tif`),
     ]);
 
+    modelOverlayState.model.url = hasModel3d ? resolveAssetUrl(`${base}/3d_tiles/model/tileset.json`) : '';
+    modelOverlayState.pointcloud.url = hasPointcloud3d ? resolveAssetUrl(`${base}/3d_tiles/pointcloud/tileset.json`) : '';
+    modelOverlayState.gltf.url = hasGlb3d ? resolveAssetUrl(`${base}/odm_texturing/odm_textured_model_geo.glb`) : '';
+
     tmsOverlayState.ortho_tiles.url = hasOrtho ? resolveAssetUrl(`${base}/orthophoto_tiles`) : '';
-    tmsOverlayState.dsm_tiles.url = hasDsm ? resolveAssetUrl(`${base}/dsm_tiles`) : '';
-    tmsOverlayState.dtm_tiles.url = hasDtm ? resolveAssetUrl(`${base}/dtm_tiles`) : '';
+    tmsOverlayState.dsm_tiles.url = hasDsmTiles ? resolveAssetUrl(`${base}/dsm_tiles`) : '';
+    tmsOverlayState.dtm_tiles.url = hasDtmTiles ? resolveAssetUrl(`${base}/dtm_tiles`) : '';
     shotsLayerState.url = hasShots ? resolveAssetUrl(`${base}/odm_report/shots.geojson`) : '';
+
+    terrainState.dtmUrl = hasTerrainDtm ? resolveAssetUrl(`${base}/terrain_tiles/dtm`) : '';
+    terrainState.dsmUrl = hasTerrainDsm ? resolveAssetUrl(`${base}/terrain_tiles/dsm`) : '';
+    terrainState.dtmExtentUrl = hasTerrainDtm ? resolveAssetUrl(`${base}/terrain_tiles/dtm/extent.json`) : '';
+    terrainState.dsmExtentUrl = hasTerrainDsm ? resolveAssetUrl(`${base}/terrain_tiles/dsm/extent.json`) : '';
+    demHoverEnabled.value = Boolean(hasRawDtm || hasRawDsm);
+
+    // 预加载本地范围用于悬停查询剪枝
+    const extentUrl = terrainState.dtmExtentUrl || terrainState.dsmExtentUrl;
+    if (extentUrl) {
+        try {
+            const res = await fetch(extentUrl);
+            if (res.ok) {
+                const ext = await res.json();
+                if (Array.isArray(ext?.rawBounds || ext?.bounds)) {
+                    terrainState.demBounds = ext.rawBounds || ext.bounds;
+                }
+            }
+        } catch {}
+    }
 };
+
+const switchTerrainMode = async (mode) => {
+    if (!viewer.value) return;
+    terrainState.loading = true;
+    try {
+        if (mode === 'world') {
+            restoreWorldTerrain(viewer.value, worldTerrain.value);
+            terrainState.mode = 'world';
+            await reapplyAllModelsHeightOffset(viewer.value, modelHeightOffset.value);
+            return;
+        }
+
+        const terrainUrl = mode === 'dtm' ? terrainState.dtmUrl : terrainState.dsmUrl;
+        const extentUrl = mode === 'dtm' ? terrainState.dtmExtentUrl : terrainState.dsmExtentUrl;
+        if (!terrainUrl) {
+            ElMessage.warning(`该任务尚未生成 ${mode.toUpperCase()} 本地地形瓦片`);
+            return;
+        }
+
+        const meta = await applyLocalTerrain(viewer.value, worldTerrain.value, terrainUrl, extentUrl);
+        if (meta?.rawBounds || meta?.bounds) {
+            terrainState.demBounds = meta.rawBounds || meta.bounds;
+        }
+        terrainState.mode = mode;
+        await reapplyAllModelsHeightOffset(viewer.value, modelHeightOffset.value);
+        ElMessage.success(`已切换为本地 ${mode === 'dtm' ? '裸地真地形 (DTM)' : '表面起伏地形 (DSM)'}`);
+    } catch (err) {
+        ElMessage.error(`加载本地地形失败: ${err?.message || err}`);
+    } finally {
+        terrainState.loading = false;
+    }
+};
+
+const toggle3DOverlay = async (modelKey, checked) => {
+    const item = modelOverlayState[modelKey];
+    if (!item || !viewer.value || !item.url) return;
+
+    item.loading = true;
+    try {
+        if (checked) {
+            const extraOptions = {};
+            if (modelKey === 'gltf') {
+                const modelMatrix = await resolveGltfModelMatrix(item.url);
+                if (modelMatrix) extraOptions.modelMatrix = modelMatrix;
+            }
+            await loadModel(
+                viewer.value,
+                {
+                    id: modelKey,
+                    name: item.label,
+                    url: item.url,
+                    type: modelKey,
+                    heightOffset: modelHeightOffset.value,
+                },
+                extraOptions
+            );
+            item.enabled = true;
+        } else {
+            unloadModel(viewer.value, modelKey);
+            item.enabled = false;
+        }
+        viewer.value.scene.requestRender();
+    } catch (err) {
+        item.enabled = false;
+        ElMessage.error(`切换【${item.label}】失败: ${err?.message || err}`);
+    } finally {
+        item.loading = false;
+    }
+};
+
+let heightOffsetTimer = null;
+const handleModelHeightOffsetChange = (val) => {
+    modelHeightOffset.value = Number(val);
+    if (!viewer.value) return;
+    if (heightOffsetTimer) clearTimeout(heightOffsetTimer);
+    heightOffsetTimer = setTimeout(() => {
+        reapplyAllModelsHeightOffset(viewer.value, modelHeightOffset.value);
+    }, 60);
+};
+
+const resetModelHeightOffset = async () => {
+    modelHeightOffset.value = 0;
+    if (viewer.value) {
+        await reapplyAllModelsHeightOffset(viewer.value, 0);
+    }
+};
+
+// 鼠标悬停节流采样同一位置的 DTM / DSM / 地物净高
+let demSampleTimer = null;
+let demSampleSeq = 0;
+watch([cursorLon, cursorLat], ([lonStr, latStr]) => {
+    if (!demHoverEnabled.value || !activeOdmUuid.value) return;
+    const lon = Number(lonStr);
+    const lat = Number(latStr);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+        cursorDtm.value = '--';
+        cursorDsm.value = '--';
+        cursorNetHeight.value = '--';
+        return;
+    }
+
+    // 若已知测区边界，鼠标在测区外直接置空，避免多余 HTTP 请求
+    const bounds = terrainState.demBounds;
+    if (Array.isArray(bounds) && bounds.length === 4) {
+        const [west, south, east, north] = bounds;
+        if (lon < west || lon > east || lat < south || lat > north) {
+            cursorDtm.value = '--';
+            cursorDsm.value = '--';
+            cursorNetHeight.value = '--';
+            return;
+        }
+    }
+
+    if (demSampleTimer) clearTimeout(demSampleTimer);
+    demSampleTimer = setTimeout(async () => {
+        const seq = ++demSampleSeq;
+        try {
+            const res = await sampleReconstructionDem(activeOdmUuid.value, lon, lat);
+            if (seq !== demSampleSeq) return;
+            const data = res?.data || res;
+            cursorDtm.value = data?.dtm !== null && data?.dtm !== undefined ? `${data.dtm.toFixed(2)} m` : '--';
+            cursorDsm.value = data?.dsm !== null && data?.dsm !== undefined ? `${data.dsm.toFixed(2)} m` : '--';
+            cursorNetHeight.value =
+                data?.heightAboveGround !== null && data?.heightAboveGround !== undefined
+                    ? `+${data.heightAboveGround.toFixed(2)} m`
+                    : '--';
+        } catch {
+            // 静默忽略偶发采样异常
+        }
+    }, 150);
+});
 
 const toggleTmsOverlay = async (layerKey, checked) => {
     const item = tmsOverlayState[layerKey];
@@ -386,7 +725,7 @@ const resolveGltfModelMatrix = async (glbUrl) => {
     return null;
 };
 
-const handleLoadReconstructionTileset = async ({ name, url, type, odmUuid }) => {
+const handleLoadReconstructionTileset = async ({ name, url, type, odmUuid, terrain }) => {
     if (!viewer.value) {
         ElMessage.warning('Cesium 地图尚未初始化完成，请稍候');
         return;
@@ -401,10 +740,16 @@ const handleLoadReconstructionTileset = async ({ name, url, type, odmUuid }) => 
     });
 
     try {
-        // 先卸载已有的旧模型与二维瓦片图层，重置叠加状态
+        // 先卸载已有的旧模型与二维瓦片图层，重置叠加与地形状态
         unloadAllModels(viewer.value);
         unloadAllTmsLayers(viewer.value);
         unloadShotsLayer(viewer.value);
+        restoreWorldTerrain(viewer.value, worldTerrain.value);
+        terrainState.mode = 'world';
+        modelHeightOffset.value = 0;
+        MODEL_LAYER_TYPES.forEach((k) => {
+            modelOverlayState[k].enabled = false;
+        });
         TMS_LAYER_TYPES.forEach((k) => {
             tmsOverlayState[k].enabled = false;
         });
@@ -433,11 +778,17 @@ const handleLoadReconstructionTileset = async ({ name, url, type, odmUuid }) => 
                 if (modelMatrix) extraOptions.modelMatrix = modelMatrix;
             }
 
-            // 通过 Hook 加载成果：3D Tiles / 点云 / glTF
+            const modelItem = modelOverlayState[currentModelType.value];
+            if (modelItem) {
+                modelItem.url = targetUrl;
+                modelItem.enabled = true;
+            }
+
+            // 通过 Hook 加载成果：3D Tiles / 点云 / glTF（以类型键名统一登记，便于图层面板开关）
             await loadModel(
                 viewer.value,
                 {
-                    id: 'reconstruction_model',
+                    id: currentModelType.value,
                     name: currentModelName.value,
                     url: targetUrl,
                     type: currentModelType.value,
@@ -447,11 +798,14 @@ const handleLoadReconstructionTileset = async ({ name, url, type, odmUuid }) => 
             );
 
             // 缩放并平滑聚焦到成果倾斜视角
-            await flyToModel(viewer.value, 'reconstruction_model', 2);
+            await flyToModel(viewer.value, currentModelType.value, 2);
         }
 
-        // 后台静默探测同任务可用关联图层（二维正射 / DSM / DTM / 航拍点位）
-        discoverTaskOverlayAssets(odmUuid, currentModelType.value, targetUrl);
+        // 探测同任务关联图层与本地 Quantized-Mesh 地形
+        await discoverTaskOverlayAssets(odmUuid, currentModelType.value, targetUrl);
+        if (terrain === 'dtm' || terrain === 'dsm') {
+            await switchTerrainMode(terrain);
+        }
 
         // 确保主动触发重绘
         viewer.value.scene.requestRender();
@@ -469,10 +823,12 @@ const refocusModel = async () => {
         ElMessage.warning('Cesium 地图尚未初始化完成');
         return;
     }
-    if (isTmsType(currentModelType.value)) {
-        await flyToTmsLayer(viewer.value, currentModelType.value, 1.2);
+    const loaded3dKeys = Object.keys(loadedTilesets.value);
+    if (loaded3dKeys.length > 0) {
+        await flyToModel(viewer.value, loaded3dKeys[0], 1.5);
     } else {
-        await flyToModel(viewer.value, 'reconstruction_model', 1.5);
+        const activeTms = TMS_LAYER_TYPES.find((k) => tmsOverlayState[k].enabled) || currentModelType.value;
+        await flyToTmsLayer(viewer.value, activeTms, 1.2);
     }
     viewer.value.scene.requestRender();
 };
@@ -488,6 +844,7 @@ const reloadModel = () => {
             url,
             type: route.query.modelType || currentModelType.value,
             odmUuid: route.query.odmUuid || '',
+            terrain: route.query.terrain || '',
         });
     }
 };
@@ -1875,8 +2232,10 @@ onMounted(async () => {
         }
         const modelType = route.query.modelType || 'model';
         const odmUuid = route.query.odmUuid || '';
-        console.log('检测到航测成果参数，直接加载并聚焦:', { name, url, modelType, odmUuid });
-        await handleLoadReconstructionTileset({ name, url, type: modelType, odmUuid });
+        const terrain = route.query.terrain || '';
+        console.log('检测到航测成果参数，直接加载并聚焦:', { name, url, modelType, odmUuid, terrain });
+        loadCompletedTaskOptions();
+        await handleLoadReconstructionTileset({ name, url, type: modelType, odmUuid, terrain });
     } else {
         // 【常规无人机航线规划模式】
         startDrawing();
@@ -1889,6 +2248,14 @@ onMounted(async () => {
 onUnmounted(() => {
     console.log('即将离开当前路由，清理航线与无人机资源');
     stopAnimationLoop();
+    if (demSampleTimer) {
+        clearTimeout(demSampleTimer);
+        demSampleTimer = null;
+    }
+    if (heightOffsetTimer) {
+        clearTimeout(heightOffsetTimer);
+        heightOffsetTimer = null;
+    }
     window.removeEventListener('keydown', handleKeyDown);
     window.removeEventListener('keyup', handleKeyUp);
 
@@ -2156,7 +2523,7 @@ button:disabled {
     display: flex;
     align-items: center;
     gap: 6px;
-    padding: 0 16px;
+    padding: 0 10px;
 }
 
 .altitude-info-label {
@@ -2171,8 +2538,9 @@ button:disabled {
     color: #e0e0e0;
     font-weight: 600;
     letter-spacing: 0.3px;
-    min-width: 80px;
+    min-width: 64px;
     text-align: right;
+    white-space: nowrap;
 }
 
 .altitude-info-value.hae {
@@ -2181,6 +2549,22 @@ button:disabled {
 
 .altitude-info-value.asl {
     color: #81c784;
+}
+
+.altitude-info-value.dtm {
+    color: #34d399;
+}
+
+.altitude-info-value.dsm {
+    color: #fbbf24;
+}
+
+.altitude-info-value.nhm {
+    color: #fb7185;
+}
+
+.terrain-radio-group {
+    margin-top: 4px;
 }
 
 .altitude-info-divider {
@@ -2252,6 +2636,17 @@ button:disabled {
     display: flex;
     flex-direction: column;
     gap: 10px;
+    max-height: 460px;
+    overflow-y: auto;
+    padding-right: 4px;
+}
+
+.overlay-group-block {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-bottom: 6px;
+    border-bottom: 1px dashed var(--el-border-color-lighter);
 }
 
 .overlay-panel-title {

@@ -31,6 +31,7 @@ const DEFAULT_ION_TOKEN =
 export function useCesiumViewer(defaultContainerId = 'cesiumContainer1') {
     // Viewer 实例（使用 shallowRef 避免深层响应式代理损耗 WebGL 性能）
     const viewer = shallowRef(null);
+    const worldTerrain = shallowRef(null);
 
     // 实时鼠标与相机高度、姿态状态
     const cursorLon = ref('--');
@@ -120,6 +121,7 @@ export function useCesiumViewer(defaultContainerId = 'cesiumContainer1') {
         };
 
         // 实例化 Viewer
+        worldTerrain.value = terrainProvider;
         viewer.value = new Cesium.Viewer(containerId, viewerOptions);
 
         // 5. 隐藏版权水印信息
@@ -245,6 +247,7 @@ export function useCesiumViewer(defaultContainerId = 'cesiumContainer1') {
             viewer.value.destroy();
             viewer.value = null;
         }
+        worldTerrain.value = null;
     };
 
     onUnmounted(() => {
@@ -253,6 +256,7 @@ export function useCesiumViewer(defaultContainerId = 'cesiumContainer1') {
 
     return {
         viewer,
+        worldTerrain,
         cursorLon,
         cursorLat,
         cameraHeight,
