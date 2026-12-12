@@ -67,7 +67,7 @@ export function getReconstructionEngineOptions(refresh = false) {
 }
 
 /**
- * 上传无人机相片压缩包并创建建模任务（支持上传进度回调）
+ * 上传无人机相片压缩包并创建建模任务（兼容小包直传）
  * @param {FormData} formData
  * @param {Function} onProgress 上传进度回调 (0-100)
  */
@@ -76,7 +76,7 @@ export function uploadReconstructionZip(formData, onProgress) {
         headers: {
             'Content-Type': 'multipart/form-data',
         },
-        timeout: 10 * 60 * 1000, // 允许大文件上传 10 分钟超时
+        timeout: 30 * 60 * 1000,
         onUploadProgress: (progressEvent) => {
             if (onProgress && progressEvent.total) {
                 const percent = Math.round((progressEvent.loaded * 100) / progressEvent.total);
@@ -84,4 +84,70 @@ export function uploadReconstructionZip(formData, onProgress) {
             }
         },
     });
+}
+
+/**
+ * 文件夹直传：初始化草稿任务
+ */
+export function initReconstructionDraft(payload) {
+    return oPost('/reconstruction/draft/init', payload);
+}
+
+/**
+ * 文件夹直传：查询已落盘图片清单（断点续传比对）
+ */
+export function getReconstructionDraftUploaded(taskId) {
+    return oGet(`/reconstruction/draft/${encodeURIComponent(taskId)}/uploaded`);
+}
+
+/**
+ * 文件夹直传：上传单个批次航拍相片
+ */
+export function uploadReconstructionDraftBatch(taskId, formData, config = {}) {
+    return request
+        .post(`/reconstruction/draft/${encodeURIComponent(taskId)}/batch`, formData, {
+            timeout: 5 * 60 * 1000,
+            ...config,
+        })
+        .then((res) => res?.data);
+}
+
+/**
+ * 文件夹直传：确认传完并启动建模流水线
+ */
+export function commitReconstructionDraft(taskId, payload = {}) {
+    return oPost(`/reconstruction/draft/${encodeURIComponent(taskId)}/commit`, payload);
+}
+
+/**
+ * 大 ZIP 分片上传：初始化或恢复既有分片会话
+ */
+export function initZipChunkUpload(payload) {
+    return oPost('/reconstruction/zip-chunk/init', payload);
+}
+
+/**
+ * 大 ZIP 分片上传：查询已上传分片下标
+ */
+export function getZipChunkStatus(uploadId) {
+    return oGet(`/reconstruction/zip-chunk/${encodeURIComponent(uploadId)}/status`);
+}
+
+/**
+ * 大 ZIP 分片上传：上传单个切片
+ */
+export function uploadZipChunkPart(uploadId, formData, config = {}) {
+    return request
+        .post(`/reconstruction/zip-chunk/${encodeURIComponent(uploadId)}/chunk`, formData, {
+            timeout: 5 * 60 * 1000,
+            ...config,
+        })
+        .then((res) => res?.data);
+}
+
+/**
+ * 大 ZIP 分片上传：通知合并并启动流水线
+ */
+export function completeZipChunkUpload(uploadId) {
+    return oPost(`/reconstruction/zip-chunk/${encodeURIComponent(uploadId)}/complete`, {});
 }

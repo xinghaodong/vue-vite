@@ -34,8 +34,16 @@ axios.interceptors.request.use(
         // 从本地存储中获取令牌，并设置到请求头中
         config.headers.Authorization = `Bearer ${sessionStorage.getItem('token') || ''}`;
 
+        // 兼容老接口手动拼接 baseUrl (`/api/xxx`) 与新接口相对路径 (`/xxx`)，防止出现 `/api/api/...` 双前缀
+        const normalizedBase = (baseUrl || '').replace(/\/$/, '');
+        if (normalizedBase && !/^https?:\/\//i.test(normalizedBase) && typeof config.url === 'string' && !/^https?:\/\//i.test(config.url)) {
+            if (config.url === normalizedBase || config.url.startsWith(`${normalizedBase}/`)) {
+                config.url = config.url.slice(normalizedBase.length) || '/';
+            }
+        }
+
         // 检查 URL 是否是 /api/ai/invoke，设置流式响应
-        if (config.url.includes('/api/ai/stream')) {
+        if (config.url?.includes('/ai/stream')) {
             config.responseType = 'stream';
         }
 
@@ -113,13 +121,15 @@ axios.interceptors.response.use(
         // return response && response.data;
         return Promise.resolve(response); //进行中
     },
-    // 服务器状态码不是200的情况
+    // 服务器状态码不是200或网络断连/拒绝连接的情况
     async error => {
         console.log(error, 'error');
-        ElMessage.warning(error.response.data.message);
-        if (error.response.status) {
-            return Promise.reject(error.response);
-        }
+        const resp = error?.response;
+        const errMsg =
+            resp?.data?.message ||
+            (error?.code === 'ECONNABORTED' ? '请求超时，请稍后重试' : '网络连接失败，请检查后端服务是否已启动');
+        ElMessage.warning(errMsg);
+        return Promise.reject(resp || { data: { message: errMsg }, message: errMsg, status: 0 });
     },
 );
 
@@ -138,24 +148,25 @@ export const oGet = (url, params) => {
                 resolve(res.data);
             })
             .catch(err => {
-                reject(err.data);
+                reject(err?.data || err);
             });
     });
 };
 /**
  * post方法，对应post请求
  * @param {String} url 请求的url地址
- * @param {Object} params 请求时携带的参数
+ * @param {Object} params 请求体参数
+ * @param {Object} [config] Axios 额外请求配置（如 params、timeout）
  */
-export const oPost = (url, params) => {
+export const oPost = (url, params, config = {}) => {
     return new Promise((resolve, reject) => {
         axios
-            .post(url, params)
+            .post(url, params, config)
             .then(res => {
                 resolve(res.data);
             })
             .catch(err => {
-                reject(err.data);
+                reject(err?.data || err);
             });
     });
 };

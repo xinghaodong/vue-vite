@@ -70,7 +70,7 @@
                                 <el-slider
                                     v-model="modelHeightOffset"
                                     :min="-20"
-                                    :max="20"
+                                    :max="200"
                                     :step="0.2"
                                     size="small"
                                     @input="handleModelHeightOffsetChange"
@@ -1149,25 +1149,22 @@ const iscall = data => {
 // 创建加载3D Tiles的实例
 const create3DTileset = async modelConfig => {
     return await Cesium.Cesium3DTileset.fromUrl(modelConfig.url, {
-        // ==== 核心稳定性参数 ====
-        maximumScreenSpaceError: 1, // 更精细控制，减少裁剪丢失
+        // ==== 核心 LOD 调度参数（关闭跳级与动态误差，保留 LOD-2 垫底防闪烁空洞） ====
+        maximumScreenSpaceError: 32,
         skipLevelOfDetail: false,
-        preferLeaves: true,
-        immediatelyLoadDesiredLevelOfDetail: true,
-        // ==== 内存及加载控制 ====
-        maximumMemoryUsage: 2048,
-        preloadWhenHidden: true,
-        // ==== 动态加载优化 ====
-        // 关闭动态误差，避免高空模糊
+        preferLeaves: false,
+        immediatelyLoadDesiredLevelOfDetail: false,
+        loadSiblings: false,
+        // ==== 显存与缓存控制（当前 Cesium 使用 cacheBytes） ====
+        cacheBytes: 1024 * 1024 * 1024,
+        maximumCacheOverflowBytes: 1024 * 1024 * 1024,
+        preloadWhenHidden: false,
+        // ==== 动态误差关闭，防止静止状态下 SSE 波动引发频繁重采样 ====
         dynamicScreenSpaceError: false,
-        // dynamicScreenSpaceError: true,
-        dynamicScreenSpaceErrorFactor: 4.0, // 调低因子，避免过度剔除
-        dynamicScreenSpaceErrorDensity: 0.002,
-        dynamicScreenSpaceErrorHeightFalloff: 0.25,
-        // ==== 剔除控制 ====
-        cullWithChildrenBounds: false,
-        cullRequestsWhileMoving: false, // 移动时不剔除请求
-        cullRequestsWhileMovingMultiplier: 1, // 减少剔除敏感度
+        // ==== 视锥与移动剔除 ====
+        cullWithChildrenBounds: true,
+        cullRequestsWhileMoving: true,
+        cullRequestsWhileMovingMultiplier: 60.0,
     });
 };
 
@@ -2212,11 +2209,23 @@ const loadTMSWithUrlTemplate = async serviceBaseUrl => {
 
 // 生命周期钩子
 onMounted(async () => {
-    // 1. 调用 useCesiumViewer 统一初始化地图，自动挂载 Cesium 官方原生全球高精地形与全球影像底图
+    // 模型预览模式下只加载三维成果：不挂全球地形、不加载影像底图，排除叠加层对渲染的干扰
+    const onlyModelPreview = Boolean(route.query.modelUrl);
+    // 1. 调用 useCesiumViewer 初始化地图
     await initCesium('cesiumContainer1', {
         requestRenderMode: false,
-        depthTestAgainstTerrain: true,
+        depthTestAgainstTerrain: !onlyModelPreview,
+        ...(onlyModelPreview
+            ? {
+                  terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+                  baseLayer: false,
+              }
+            : {}),
     });
+    if (onlyModelPreview && viewer.value) {
+        viewer.value.imageryLayers.removeAll();
+        viewer.value.scene.globe.show = false;
+    }
 
     // 2. 核心模式分流：三维漫游模式 VS 航线规划模式
     if (route.query.modelUrl) {

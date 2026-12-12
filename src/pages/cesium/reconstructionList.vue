@@ -39,7 +39,7 @@
             <template #progress="{ row }">
                 <div v-if="isWorking(row.status)">
                     <div class="progress-info-row">
-                        <span class="stage-text">{{ row.stage || '处理中...' }}</span>
+                        <span class="stage-text" :title="row.stage">{{ row.stage || '处理中...' }}</span>
                         <span class="font-mono">{{ Math.round(row.progress || 0) }}%</span>
                     </div>
                     <el-progress
@@ -61,6 +61,11 @@
                     <div v-else-if="row.artifacts?.terrainDtm || row.artifacts?.terrainDsm" class="terrain-ready-hint">
                         本地地形已就绪 ({{ [row.artifacts?.terrainDtm ? 'DTM' : '', row.artifacts?.terrainDsm ? 'DSM' : ''].filter(Boolean).join('/') }})
                     </div>
+                    <el-tooltip v-if="!row.terrainSlicing && row.terrainError" :content="row.terrainError" placement="top">
+                        <div class="terrain-error-hint truncate">
+                            地形切片失败: {{ row.terrainError }}
+                        </div>
+                    </el-tooltip>
                 </div>
                 <div v-else-if="row.status === 'FAILED'" class="status-failed-text truncate" :title="row.errorMessage">
                     {{ row.errorMessage || '引擎处理异常' }}
@@ -74,7 +79,7 @@
             <template #operation="{ row }">
                 <!-- 漫游至 Cesium 视窗：可切换倾斜模型 / 点云 / 带纹理单体模型 -->
                 <el-dropdown
-                    v-if="row.status === 'SUCCESS' && row.tilesetUrl"
+                    v-if="row.status === 'SUCCESS' && (row.tilesetUrl || row.artifacts?.modelTiles || row.artifacts?.pointcloudTiles || row.artifacts?.glb)"
                     trigger="click"
                     @command="(type) => flyToCesiumViewer(row, type)"
                 >
@@ -84,9 +89,24 @@
                     </el-button>
                     <template #dropdown>
                         <el-dropdown-menu>
-                            <el-dropdown-item command="model">倾斜模型（3D Tiles）</el-dropdown-item>
-                            <el-dropdown-item command="pointcloud">三维点云</el-dropdown-item>
-                            <el-dropdown-item command="gltf">带纹理单体模型（glTF）</el-dropdown-item>
+                            <el-dropdown-item
+                                command="model"
+                                :disabled="Boolean(row.artifacts && !row.artifacts.modelTiles)"
+                            >
+                                倾斜模型（3D Tiles）
+                            </el-dropdown-item>
+                            <el-dropdown-item
+                                command="pointcloud"
+                                :disabled="Boolean(row.artifacts && !row.artifacts.pointcloudTiles)"
+                            >
+                                三维点云
+                            </el-dropdown-item>
+                            <el-dropdown-item
+                                command="gltf"
+                                :disabled="Boolean(row.artifacts && !row.artifacts.glb)"
+                            >
+                                带纹理单体模型（glTF）
+                            </el-dropdown-item>
                         </el-dropdown-menu>
                     </template>
                 </el-dropdown>
@@ -190,12 +210,14 @@
         <ProDialog
             v-model="createDialogVisible"
             title="新建航拍实景三维建模任务"
-            sub-title="上传航拍相片压缩包并一键提交至三维重建集群"
+            sub-title="支持文件夹多图直传断点续传 & 超大 ZIP 分片并发上传"
             width="780px"
-            confirm-text="提交并启动建模"
+            :confirm-text="uploadPaused ? '继续断点续传' : '提交并启动建模'"
             :confirm-loading="submitting"
+            :close-on-click-modal="!submitting"
             :destroy-on-close="true"
             @confirm="submitCreateTask"
+            @closed="handleCreateDialogClosed"
         >
             <el-form label-width="124px" :model="form">
                 <el-form-item label="任务名称" required>
@@ -205,6 +227,23 @@
                 <el-form-item label="关联飞行架次">
                     <el-input v-model="form.flightId" placeholder="可选，输入架次编号用于台账关联" clearable />
                 </el-form-item>
+
+                <el-alert
+                    v-if="!engineOptionsLoading && engineOptionsSource === 'fallback'"
+                    type="warning"
+                    :closable="false"
+                    show-icon
+                    class="env-warn-alert"
+                    title="未检测到在线 NodeODM 建模引擎，请确认容器或引擎服务已启动（提交后可能无法注册任务）"
+                />
+                <el-alert
+                    v-else-if="!engineOptionsLoading && form.withDem && dockerTerrainStatus && !dockerTerrainStatus.ok"
+                    type="warning"
+                    :closable="false"
+                    show-icon
+                    class="env-warn-alert"
+                    :title="`本地 Docker 地形切片环境未就绪：${dockerTerrainStatus.reason}（三维模型仍可正常产出，地形可稍后在列表补切）`"
+                />
 
                 <el-form-item label="快捷建模方案">
                     <div class="preset-row-wrap">
@@ -263,36 +302,149 @@
                     </div>
                 </el-form-item>
 
-                <el-form-item label="照片压缩包" required>
-                    <el-upload
-                        ref="uploadRef"
-                        class="w-full"
-                        drag
-                        accept=".zip"
-                        :auto-upload="false"
-                        :limit="1"
-                        :on-change="handleFileSelected"
-                        :on-remove="() => (selectedFile = null)"
-                    >
-                        <el-icon class="el-icon--upload"><upload-filled /></el-icon>
-                        <div class="el-upload__text">
-                            将航拍相片 ZIP 文件拖到此处，或 <em>点击上传</em>
+                <el-form-item label="航拍数据集" required>
+                    <div class="dataset-upload-panel">
+                        <div class="upload-mode-bar">
+                            <el-radio-group v-model="uploadMode" size="small" :disabled="submitting">
+                                <el-radio-button value="folder">文件夹 / 多图直选 (推荐千张级)</el-radio-button>
+                                <el-radio-button value="zip">ZIP 压缩包 (大包分片续传)</el-radio-button>
+                            </el-radio-group>
                         </div>
-                        <template #tip>
-                            <div class="el-upload__tip text-xs">
-                                仅支持 .zip 格式压缩包，支持最大 2GB，压缩包内可包含子目录
+
+                        <!-- 模式 1：文件夹/多图增量直传 -->
+                        <div v-if="uploadMode === 'folder'" class="folder-picker-box">
+                            <input
+                                ref="folderInputRef"
+                                type="file"
+                                webkitdirectory
+                                multiple
+                                accept=".jpg,.jpeg,.JPG,.JPEG"
+                                style="display: none"
+                                @change="handleFolderInputChange"
+                            />
+                            <input
+                                ref="multiFileInputRef"
+                                type="file"
+                                multiple
+                                accept=".jpg,.jpeg,.JPG,.JPEG"
+                                style="display: none"
+                                @change="handleFolderInputChange"
+                            />
+                            <div class="folder-actions-row">
+                                <el-button
+                                    type="primary"
+                                    plain
+                                    size="small"
+                                    :disabled="submitting"
+                                    @click="triggerFolderSelect"
+                                >
+                                    选择航拍文件夹 (含子目录)
+                                </el-button>
+                                <el-button
+                                    size="small"
+                                    :disabled="submitting"
+                                    @click="triggerMultiFileSelect"
+                                >
+                                    多选 JPG 相片
+                                </el-button>
+                                <el-button
+                                    v-if="selectedFolderStats.count > 0 && !submitting"
+                                    link
+                                    type="danger"
+                                    size="small"
+                                    @click="clearSelectedFolder"
+                                >
+                                    清空重选
+                                </el-button>
                             </div>
-                        </template>
-                    </el-upload>
+                            <div v-if="selectedFolderStats.count > 0" class="folder-stats-card">
+                                <div class="folder-stats-main">
+                                    已识别 <strong>{{ selectedFolderStats.count }}</strong> 张 JPG 航拍图
+                                    （共 <strong>{{ formatBytes(selectedFolderStats.totalBytes) }}</strong>
+                                    <span v-if="selectedFolderStats.folderCount > 0">
+                                        ，含 {{ selectedFolderStats.folderCount }} 个子目录
+                                    </span>）
+                                </div>
+                                <el-tag v-if="folderResumeTaskId" size="small" type="success" effect="light">
+                                    检测到断点会话，提交将自动跳过已传相片
+                                </el-tag>
+                            </div>
+                            <div v-else class="folder-empty-tip">
+                                无需压缩打包！直接选择本地无人机照片目录，按批流式直传并天然支持断网/暂停断点续传（突破 2GB 限制）。
+                            </div>
+                        </div>
+
+                        <!-- 模式 2：ZIP 压缩包（>20MB 自动分片断点续传） -->
+                        <div v-else>
+                            <el-upload
+                                ref="uploadRef"
+                                class="w-full"
+                                drag
+                                accept=".zip"
+                                :auto-upload="false"
+                                :limit="1"
+                                :disabled="submitting"
+                                :on-change="handleFileSelected"
+                                :on-remove="handleZipRemoved"
+                            >
+                                <el-icon class="el-icon--upload"><upload-filled /></el-icon>
+                                <div class="el-upload__text">
+                                    将航拍相片 ZIP 文件拖到此处，或 <em>点击上传</em>
+                                </div>
+                                <template #tip>
+                                    <div class="el-upload__tip text-xs">
+                                        支持 .zip 压缩包（不限 2GB！大包自动 10MB 分片并发上传、断点续传与流式解压，支持子目录）
+                                        <span v-if="selectedFile"> · 当前已选: {{ formatBytes(selectedFile.size) }}</span>
+                                    </div>
+                                </template>
+                            </el-upload>
+                        </div>
+
+                        <!-- 千张级大测区 split 分块自动护航提示 -->
+                        <div v-if="showLargeDatasetSplitTip" class="large-dataset-tip">
+                            <div class="large-tip-text">
+                                检测到较大数据集（{{ uploadMode === 'folder' ? `${selectedFolderStats.count} 张` : formatBytes(selectedFile?.size || 0) }}），建议开启 ODM 分块重建以防内存溢出。
+                            </div>
+                            <el-button
+                                v-if="!isSplitProtectionEnabled"
+                                type="primary"
+                                link
+                                size="small"
+                                @click="enableRecommendedSplit"
+                            >
+                                一键启用分块护航 (split=250, overlap=150)
+                            </el-button>
+                            <el-tag v-else size="small" type="success" effect="plain">
+                                已配置分块参数 (split={{ odmOptionValues.split }})
+                            </el-tag>
+                        </div>
+                    </div>
                 </el-form-item>
 
                 <!-- 上传进度条 -->
-                <div v-if="uploadProgress > 0 && uploadProgress < 100" class="upload-progress-box">
+                <div v-if="uploadProgress > 0 && (submitting || uploadPaused)" class="upload-progress-box">
                     <div class="progress-info-row">
-                        <span class="stage-text">正在上传压缩包...</span>
-                        <span>{{ uploadProgress }}%</span>
+                        <span class="stage-text">{{ uploadStageText || '正在上传数据集...' }}</span>
+                        <div class="progress-right-meta">
+                            <span>{{ uploadProgress }}%</span>
+                            <el-button
+                                v-if="submitting"
+                                link
+                                type="warning"
+                                size="small"
+                                @click="pauseCurrentUpload"
+                            >
+                                暂停上传
+                            </el-button>
+                        </div>
                     </div>
-                    <el-progress :percentage="uploadProgress" :stroke-width="6" status="success" :show-text="false" />
+                    <el-progress
+                        :percentage="uploadProgress"
+                        :stroke-width="6"
+                        :status="uploadPaused ? 'warning' : 'success'"
+                        :show-text="false"
+                    />
+                    <div v-if="uploadDetailText" class="upload-detail-subtext">{{ uploadDetailText }}</div>
                 </div>
             </el-form>
         </ProDialog>
@@ -506,6 +658,12 @@ import {
     deleteReconstructionTask,
 } from '@/api/reconstruction';
 import { useReconstructionStream } from '@/composables/useReconstructionStream';
+import {
+    filterAerialImageFiles,
+    formatBytes,
+    uploadFolderWithResume,
+    uploadZipWithChunks,
+} from '@/utils/chunkUploader';
 
 const router = useRouter();
 
@@ -521,11 +679,22 @@ let unsubscribeSse = null;
 const proTableRef = ref(null);
 
 // 新建模任务弹窗相关状态
+const FOLDER_RESUME_STORAGE_KEY = 'recon_folder_resume_v1';
 const createDialogVisible = ref(false);
 const submitting = ref(false);
+const uploadMode = ref('folder');
 const selectedFile = ref(null);
 const uploadProgress = ref(0);
+const uploadPaused = ref(false);
+const uploadStageText = ref('');
+const uploadDetailText = ref('');
 const uploadRef = ref(null);
+const folderInputRef = ref(null);
+const multiFileInputRef = ref(null);
+const selectedFolderItems = ref([]);
+const selectedFolderStats = reactive({ count: 0, totalBytes: 0, folderCount: 0, rootName: '' });
+const folderResumeTaskId = ref('');
+let uploadAbortController = null;
 
 const form = reactive({
     name: '',
@@ -587,6 +756,7 @@ const PRESET_LABELS = {
 
 const engineOptionsLoading = ref(false);
 const engineOptionsSource = ref('fallback');
+const dockerTerrainStatus = ref(null);
 const engineOptionGroups = ref([]);
 const engineOptionSchema = ref([]);
 const odmOptionValues = reactive({});
@@ -896,6 +1066,7 @@ const handleRealtimeEvent = (payload) => {
             if (data.odmUuid !== undefined) target.odmUuid = data.odmUuid;
             if (data.artifacts !== undefined) target.artifacts = data.artifacts;
             if (data.terrainSlicing !== undefined) target.terrainSlicing = data.terrainSlicing;
+            if (data.terrainError !== undefined) target.terrainError = data.terrainError;
         }
         // 如果当前正好在查看该任务的日志，也可同步更新标题与元数据
         if (activeTask.value && activeTask.value.id === data.id) {
@@ -965,6 +1136,7 @@ const loadEngineOptions = async (forceRefresh = false) => {
         const res = await getReconstructionEngineOptions(forceRefresh);
         const data = res?.data || res;
         engineOptionsSource.value = data?.source || 'fallback';
+        dockerTerrainStatus.value = data?.dockerTerrain || null;
         engineOptionGroups.value = data?.groups || [];
         engineOptionSchema.value = data?.options || [];
         if (forceRefresh || Object.keys(odmOptionValues).length === 0) {
@@ -977,21 +1149,43 @@ const loadEngineOptions = async (forceRefresh = false) => {
     }
 };
 
+const resetUploadSessionState = () => {
+    selectedFile.value = null;
+    selectedFolderItems.value = [];
+    selectedFolderStats.count = 0;
+    selectedFolderStats.totalBytes = 0;
+    selectedFolderStats.folderCount = 0;
+    selectedFolderStats.rootName = '';
+    folderResumeTaskId.value = '';
+    uploadProgress.value = 0;
+    uploadPaused.value = false;
+    uploadStageText.value = '';
+    uploadDetailText.value = '';
+    uploadAbortController = null;
+};
+
 // 新建弹窗操作
 const openCreateDialog = async () => {
     form.name = '';
     form.flightId = '';
     form.presetKey = 'fast';
-    selectedFile.value = null;
-    uploadProgress.value = 0;
+    uploadMode.value = 'folder';
+    resetUploadSessionState();
     advancedDrawerVisible.value = false;
     optionSearchKeyword.value = '';
     onlyShowModified.value = false;
     activeOptionGroup.value = 'all';
     uploadRef.value?.clearFiles();
     createDialogVisible.value = true;
-    await loadEngineOptions(false);
+    await loadEngineOptions(true);
     applyPreset('fast');
+};
+
+const handleCreateDialogClosed = () => {
+    if (uploadAbortController && submitting.value) {
+        uploadAbortController.abort();
+    }
+    submitting.value = false;
 };
 
 const openOptionsSnapshotDialog = async (row) => {
@@ -1011,68 +1205,260 @@ const openChineseReport = (row) => {
     window.open(routeData.href, '_blank');
 };
 
+const getFolderSignature = (items, totalBytes) => {
+    if (!items || items.length === 0) return '';
+    return `${items[0].relativePath}|${items[items.length - 1].relativePath}|${items.length}|${totalBytes}`;
+};
+
+const triggerFolderSelect = () => {
+    if (folderInputRef.value) {
+        folderInputRef.value.value = '';
+        folderInputRef.value.click();
+    }
+};
+
+const triggerMultiFileSelect = () => {
+    if (multiFileInputRef.value) {
+        multiFileInputRef.value.value = '';
+        multiFileInputRef.value.click();
+    }
+};
+
+const handleFolderInputChange = (event) => {
+    const fileList = event?.target?.files;
+    if (!fileList || fileList.length === 0) return;
+
+    const parsed = filterAerialImageFiles(fileList);
+    if (parsed.count === 0) {
+        ElMessage.warning('所选目录中未检测到有效的 .jpg / .jpeg 航拍照片');
+        return;
+    }
+
+    selectedFolderItems.value = parsed.files;
+    selectedFolderStats.count = parsed.count;
+    selectedFolderStats.totalBytes = parsed.totalBytes;
+    selectedFolderStats.folderCount = parsed.folderCount;
+
+    const firstRel = parsed.files[0]?.relativePath || '';
+    const rootName = firstRel.includes('/') ? firstRel.split('/')[0] : '';
+    selectedFolderStats.rootName = rootName;
+    if (!form.name) {
+        form.name = rootName || `航拍目录_${parsed.count}张`;
+    }
+
+    uploadPaused.value = false;
+    uploadProgress.value = 0;
+    uploadDetailText.value = '';
+
+    // 匹配本地保存的断点续传会话
+    folderResumeTaskId.value = '';
+    try {
+        const cached = JSON.parse(localStorage.getItem(FOLDER_RESUME_STORAGE_KEY) || 'null');
+        const sig = getFolderSignature(parsed.files, parsed.totalBytes);
+        if (cached?.taskId && cached?.signature === sig) {
+            folderResumeTaskId.value = cached.taskId;
+        }
+    } catch {}
+};
+
+const clearSelectedFolder = () => {
+    selectedFolderItems.value = [];
+    selectedFolderStats.count = 0;
+    selectedFolderStats.totalBytes = 0;
+    selectedFolderStats.folderCount = 0;
+    selectedFolderStats.rootName = '';
+    folderResumeTaskId.value = '';
+    uploadPaused.value = false;
+    uploadProgress.value = 0;
+    uploadDetailText.value = '';
+};
+
 const handleFileSelected = (uploadFile) => {
     selectedFile.value = uploadFile.raw;
+    uploadPaused.value = false;
+    uploadProgress.value = 0;
+    uploadDetailText.value = '';
     if (!form.name && uploadFile.name) {
         form.name = uploadFile.name.replace(/\.zip$/i, '');
     }
 };
 
+const handleZipRemoved = () => {
+    selectedFile.value = null;
+    uploadPaused.value = false;
+    uploadProgress.value = 0;
+    uploadDetailText.value = '';
+};
+
+const isSplitProtectionEnabled = computed(() => {
+    const val = Number(odmOptionValues.split);
+    return Number.isFinite(val) && val > 0 && val < 999999;
+});
+
+const showLargeDatasetSplitTip = computed(() => {
+    if (uploadMode.value === 'folder') {
+        return selectedFolderStats.count >= 300;
+    }
+    return Boolean(selectedFile.value && selectedFile.value.size >= 1.5 * 1024 * 1024 * 1024);
+});
+
+const enableRecommendedSplit = () => {
+    odmOptionValues.split = 250;
+    odmOptionValues['split-overlap'] = 150;
+    if (odmOptionValues['use-3dmesh'] === true) {
+        odmOptionValues['use-3dmesh'] = false;
+        ElMessage.success('已启用分块护航 (split=250, overlap=150)，并自动关闭与分块冲突的 use-3dmesh');
+        return;
+    }
+    ElMessage.success('已启用分块护航参数：每 250 张拆分重建，重叠半径 150 米');
+};
+
+const pauseCurrentUpload = () => {
+    if (uploadAbortController && submitting.value) {
+        uploadAbortController.abort();
+    }
+};
+
+const buildTaskPayloadMeta = (fallbackName) => {
+    const odmPayload = {};
+    const baselineKeepKeys = new Set([
+        '3d-tiles',
+        'use-exif',
+        'feature-quality',
+        'pc-quality',
+        'mesh-octree-depth',
+        'skip-orthophoto',
+        'dsm',
+        'dtm',
+    ]);
+    engineOptionSchema.value.forEach((item) => {
+        const val = odmOptionValues[item.name];
+        if (val === undefined || val === null || val === '') return;
+        if (val !== item.defaultValue || baselineKeepKeys.has(item.name)) {
+            odmPayload[item.name] = val;
+        }
+    });
+
+    return {
+        name: form.name || fallbackName,
+        flightId: form.flightId || undefined,
+        quality: form.quality,
+        withDem: Boolean(form.withDem),
+        odmOptions: odmPayload,
+    };
+};
+
 const submitCreateTask = async () => {
     if (submitting.value) return;
-    if (!selectedFile.value) {
-        ElMessage.warning('请选择航拍相片 ZIP 文件');
+
+    if (isSplitProtectionEnabled.value && odmOptionValues['use-3dmesh'] === true) {
+        odmOptionValues['use-3dmesh'] = false;
+        ElMessage.warning('分块重建 (split) 与完整 3D 网格 (use-3dmesh) 互斥，已自动切换为 2.5D 纹理网格以保留三维成果');
+    }
+
+    if (uploadMode.value === 'folder' && selectedFolderStats.count === 0) {
+        ElMessage.warning('请先选择包含航拍 JPG/JPEG 照片的文件夹或图片');
+        return;
+    }
+    if (uploadMode.value === 'zip' && !selectedFile.value) {
+        ElMessage.warning('请选择航拍相片 ZIP 压缩包');
         return;
     }
 
     submitting.value = true;
-    uploadProgress.value = 1;
+    uploadPaused.value = false;
+    uploadProgress.value = Math.max(uploadProgress.value, 1);
+    uploadAbortController = new AbortController();
 
     try {
-        const odmPayload = {};
-        const baselineKeepKeys = new Set([
-            '3d-tiles',
-            'use-exif',
-            'feature-quality',
-            'pc-quality',
-            'mesh-octree-depth',
-            'skip-orthophoto',
-            'dsm',
-            'dtm',
-        ]);
-        engineOptionSchema.value.forEach((item) => {
-            const val = odmOptionValues[item.name];
-            if (val === undefined || val === null || val === '') return;
-            if (val !== item.defaultValue || baselineKeepKeys.has(item.name)) {
-                odmPayload[item.name] = val;
+        let taskData = null;
+
+        if (uploadMode.value === 'folder') {
+            const fallbackName = selectedFolderStats.rootName || `航拍目录_${selectedFolderStats.count}张`;
+            const taskMeta = buildTaskPayloadMeta(fallbackName);
+            const sig = getFolderSignature(selectedFolderItems.value, selectedFolderStats.totalBytes);
+            uploadStageText.value = '正在准备文件夹分批直传...';
+
+            taskData = await uploadFolderWithResume({
+                existingTaskId: folderResumeTaskId.value,
+                items: selectedFolderItems.value,
+                taskMeta,
+                signal: uploadAbortController.signal,
+                onTaskReady: (tid) => {
+                    folderResumeTaskId.value = tid;
+                    try {
+                        localStorage.setItem(
+                            FOLDER_RESUME_STORAGE_KEY,
+                            JSON.stringify({ signature: sig, taskId: tid }),
+                        );
+                    } catch {}
+                },
+                onProgress: (p) => {
+                    uploadProgress.value = p.percent;
+                    uploadStageText.value = p.resumedCount > 0
+                        ? `断点续传相片中 (已跳过 ${p.resumedCount} 张)...`
+                        : '正在分批并发直传相片...';
+                    uploadDetailText.value = `进度 ${p.uploadedCount} / ${p.totalCount} 张 · ${formatBytes(p.uploadedBytes)} / ${formatBytes(p.totalBytes)}`;
+                },
+            });
+
+            try {
+                localStorage.removeItem(FOLDER_RESUME_STORAGE_KEY);
+            } catch {}
+        } else {
+            const file = selectedFile.value;
+            const fallbackName = file.name.replace(/\.zip$/i, '');
+            const taskMeta = buildTaskPayloadMeta(fallbackName);
+
+            if (file.size <= 20 * 1024 * 1024) {
+                uploadStageText.value = '正在上传压缩包...';
+                const fd = new FormData();
+                fd.append('file', file);
+                fd.append('name', taskMeta.name);
+                if (taskMeta.flightId) fd.append('flightId', taskMeta.flightId);
+                fd.append('quality', taskMeta.quality);
+                fd.append('withDem', String(taskMeta.withDem));
+                fd.append('odmOptions', JSON.stringify(taskMeta.odmOptions));
+
+                const res = await uploadReconstructionZip(fd, (percent) => {
+                    uploadProgress.value = percent;
+                });
+                taskData = res?.data || res;
+            } else {
+                uploadStageText.value = '正在初始化大包分片断点会话...';
+                taskData = await uploadZipWithChunks({
+                    file,
+                    taskMeta,
+                    signal: uploadAbortController.signal,
+                    onProgress: (p) => {
+                        uploadProgress.value = p.percent;
+                        uploadStageText.value = p.resumed
+                            ? '检测到历史切片，正在断点续传...'
+                            : '正在分片并发上传大压缩包...';
+                        uploadDetailText.value = `分片 ${p.completedChunks} / ${p.totalChunks} · ${formatBytes(p.uploadedBytes)} / ${formatBytes(p.totalBytes)}`;
+                    },
+                });
             }
-        });
+        }
 
-        const fd = new FormData();
-        fd.append('file', selectedFile.value);
-        fd.append('name', form.name || selectedFile.value.name.replace(/\.zip$/i, ''));
-        if (form.flightId) fd.append('flightId', form.flightId);
-        fd.append('quality', form.quality);
-        fd.append('withDem', String(Boolean(form.withDem)));
-        fd.append('odmOptions', JSON.stringify(odmPayload));
-
-        const res = await uploadReconstructionZip(fd, (percent) => {
-            uploadProgress.value = percent;
-        });
-
-        const taskData = res?.data || res;
         if (taskData?.id) {
-            // 标记新任务诞生，通知单例保持活跃
             notifyTaskCreated(taskData.id);
         }
 
-        ElMessage.success('实景建模任务已创建并启动！');
+        ElMessage.success('数据集已全部上传，实景建模流水线已启动！');
         createDialogVisible.value = false;
         fetchList();
     } catch (err) {
-        ElMessage.error(`提交失败: ${err.message || '网络异常'}`);
+        if (err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') {
+            uploadPaused.value = true;
+            uploadStageText.value = '上传已暂停（断点已保留，可随时恢复续传）';
+            ElMessage.info('上传已暂停，已传送的数据已保留，点击「继续断点续传」即可接着传');
+            return;
+        }
+        ElMessage.error(`提交失败: ${err?.data?.message || err?.message || '网络异常'}`);
     } finally {
         submitting.value = false;
+        uploadAbortController = null;
     }
 };
 
@@ -1099,10 +1485,18 @@ const flyToCesiumViewer = async (row, type = 'model') => {
             const data = res?.data || res;
             if (data?.artifacts) {
                 row.artifacts = data.artifacts;
-            } else {
-                fetchList();
             }
-            ElMessage.success('本地 DTM / DSM 地形瓦片已切出，可在「二维瓦片」中直接加载！');
+            if (data?.success === false) {
+                const reason = data?.reason || '请检查 Docker 服务或切片镜像是否就绪';
+                row.terrainError = reason;
+                ElMessage.error(`地形切片失败: ${reason}`);
+            } else {
+                row.terrainError = null;
+                if (!data?.artifacts) {
+                    fetchList();
+                }
+                ElMessage.success('本地 DTM / DSM 地形瓦片已切出，可在「二维瓦片」中直接加载！');
+            }
         } catch (err) {
             ElMessage.error(`地形切片失败: ${err?.message || '请检查后端 Docker 服务'}`);
         } finally {
@@ -1122,15 +1516,27 @@ const flyToCesiumViewer = async (row, type = 'model') => {
         terrainMode = 'dsm';
     }
 
+    const hasArtifactsMeta = Boolean(row.artifacts);
     const urls = {
-        model: row.artifacts?.modelTiles || row.tilesetUrl || (base ? `${base}/3d_tiles/model/tileset.json` : ''),
-        pointcloud: row.artifacts?.pointcloudTiles || (base ? `${base}/3d_tiles/pointcloud/tileset.json` : ''),
-        gltf: row.artifacts?.glb || (base ? `${base}/odm_texturing/odm_textured_model_geo.glb` : ''),
+        model: hasArtifactsMeta
+            ? (row.artifacts.modelTiles || '')
+            : (row.tilesetUrl || (base ? `${base}/3d_tiles/model/tileset.json` : '')),
+        pointcloud: hasArtifactsMeta
+            ? (row.artifacts.pointcloudTiles || '')
+            : (base ? `${base}/3d_tiles/pointcloud/tileset.json` : ''),
+        gltf: hasArtifactsMeta
+            ? (row.artifacts.glb || '')
+            : (base ? `${base}/odm_texturing/odm_textured_model_geo.glb` : ''),
         ortho_tiles: row.artifacts?.orthophotoTiles || (base ? `${base}/orthophoto_tiles` : ''),
         dsm_tiles: row.artifacts?.dsmTiles || (base ? `${base}/dsm_tiles` : ''),
         dtm_tiles: row.artifacts?.dtmTiles || (base ? `${base}/dtm_tiles` : ''),
     };
-    const modelUrl = urls[resolvedType];
+    let modelUrl = urls[resolvedType];
+    if (resolvedType === 'model' && !modelUrl && urls.pointcloud) {
+        resolvedType = 'pointcloud';
+        modelUrl = urls.pointcloud;
+        ElMessage.info('该任务未包含 3D 倾斜网格，已自动切换加载三维点云');
+    }
     if (!modelUrl) {
         ElMessage.warning('该任务缺少对应的成果文件');
         return;
@@ -1278,6 +1684,11 @@ const getLogLineClass = (line) => {
 .stage-text {
     color: var(--el-color-primary);
     font-weight: 500;
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.3;
+    word-break: break-all;
 }
 
 .status-ready-text {
@@ -1305,13 +1716,107 @@ const getLogLineClass = (line) => {
     color: var(--el-text-color-secondary);
 }
 
+.terrain-error-hint {
+    font-size: 11px;
+    color: var(--el-color-danger);
+    max-width: 220px;
+    cursor: help;
+}
+
+.env-warn-alert {
+    margin-bottom: 14px;
+}
+
 .status-failed-text {
     font-size: 12px;
     color: var(--el-color-danger);
 }
 
 .upload-progress-box {
-    padding: 8px 16px;
+    padding: 10px 14px;
+    border-radius: 6px;
+    background-color: var(--el-fill-color-light);
+    border: 1px solid var(--el-border-color-lighter);
+}
+
+.progress-right-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.upload-detail-subtext {
+    margin-top: 6px;
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+}
+
+.dataset-upload-panel {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.upload-mode-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.folder-picker-box {
+    border: 1px dashed var(--el-border-color);
+    border-radius: 6px;
+    padding: 14px;
+    background-color: var(--el-fill-color-blank);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.folder-actions-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.folder-stats-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 4px;
+    background-color: var(--el-color-primary-light-9);
+    font-size: 12px;
+    color: var(--el-text-color-primary);
+}
+
+.folder-empty-tip {
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--el-text-color-secondary);
+}
+
+.large-dataset-tip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    background-color: var(--el-color-warning-light-9);
+    border: 1px solid var(--el-color-warning-light-5);
+    font-size: 12px;
+    color: var(--el-color-warning-dark-2);
+}
+
+.large-tip-text {
+    flex: 1;
+    min-width: 240px;
 }
 
 .logs-header-meta {

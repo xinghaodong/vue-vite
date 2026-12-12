@@ -117,14 +117,31 @@ export function useCesiumModels() {
                     ...(options.modelMatrix ? { modelMatrix: options.modelMatrix } : {}),
                 });
             } else {
+                const isPointCloud = type === 'pointcloud';
                 primitive = await Cesium.Cesium3DTileset.fromUrl(model.url, {
-                    maximumScreenSpaceError: options.maximumScreenSpaceError ?? 16,
-                    maximumMemoryUsage: options.maximumMemoryUsage ?? 1024,
-                    skipLevelOfDetail: false,
-                    preferLeaves: true,
-                    immediatelyLoadDesiredLevelOfDetail: true,
-                    ...options,
-                });
+                // 1. 先调大缓存上限验证（根据显卡显存给到 4GB，溢出 2GB）
+                cacheBytes: options.cacheBytes ?? 4 * 1024 * 1024 * 1024,
+                maximumCacheOverflowBytes: options.maximumCacheOverflowBytes ?? 2 * 1024 * 1024 * 1024,
+
+                // 2. 放宽屏幕空间误差；如果是测试阶段，可临时改成 64 看是否立刻停止闪烁
+                maximumScreenSpaceError: options.maximumScreenSpaceError ?? (isPointCloud ? 12 : 32),
+
+                // 3. 允许跳级加载（关键）：开启后不必把 LOD-2 / LOD-1 全部常驻显存，可省下近一半显存
+                skipLevelOfDetail: true,
+                baseScreenSpaceError: 1024,
+                skipScreenSpaceErrorFactor: 16,
+                skipLevels: 1,
+                immediatelyLoadDesiredLevelOfDetail: false,
+                loadSiblings: false,
+
+                // 4. 关闭子包围盒剔除，避免分块边界包围体不严密引发闪烁
+                cullWithChildrenBounds: false,
+                dynamicScreenSpaceError: false,
+                cullRequestsWhileMoving: true,
+                cullRequestsWhileMovingMultiplier: 60.0,
+                preloadWhenHidden: false,
+                ...options,
+            });
                 if (type === 'pointcloud') {
                     // 点云开启距离衰减，近处清晰远处稀疏，立体感更强
                     primitive.pointCloudShading = new Cesium.PointCloudShading({
@@ -136,6 +153,7 @@ export function useCesiumModels() {
 
             // 添加到 Primitives 场景图层集合
             viewer.scene.primitives.add(primitive);
+            
 
             // glTF 的 Model 在数据加载完成前访问 boundingSphere 会抛 DeveloperError，
             // 必须等待 readyEvent 后再做聚焦与包围体计算
@@ -462,20 +480,203 @@ export function useCesiumModels() {
     };
 
     /**
+     * 采样某批局部边界内 Cesium 全球地形的高程网格并构建双线性插值器，
+     * 用于将本地高精度地形瓦片的外圈缓冲带平滑过渡到全球地形，消除拼接黑边与断崖。
+     */
+    const buildWorldHeightSampler = async (worldTerrain, bounds) => {
+        if (!worldTerrain?.availability || !Array.isArray(bounds) || bounds.length < 4) {
+            return null;
+        }
+        const [bw, bs, be, bn] = bounds.map(Number);
+        if (!(be > bw && bn > bs)) return null;
+
+        const gridSteps = 24;
+        const points = [];
+        for (let iy = 0; iy <= gridSteps; iy++) {
+            const lat = bs + (iy / gridSteps) * (bn - bs);
+            for (let ix = 0; ix <= gridSteps; ix++) {
+                const lon = bw + (ix / gridSteps) * (be - bw);
+                points.push(Cesium.Cartographic.fromDegrees(lon, lat));
+            }
+        }
+
+        try {
+            const sampled = await Cesium.sampleTerrainMostDetailed(worldTerrain, points);
+            const heights = sampled.map((p) => (Number.isFinite(p?.height) ? p.height : NaN));
+            const validHeights = heights.filter(Number.isFinite);
+            if (validHeights.length === 0) return null;
+            const fallbackMean = validHeights.reduce((a, b) => a + b, 0) / validHeights.length;
+            const grid = heights.map((h) => (Number.isFinite(h) ? h : fallbackMean));
+
+            return (lonDeg, latDeg) => {
+                const fx = Cesium.Math.clamp(((lonDeg - bw) / (be - bw)) * gridSteps, 0, gridSteps);
+                const fy = Cesium.Math.clamp(((latDeg - bs) / (bn - bs)) * gridSteps, 0, gridSteps);
+                const x0 = Math.min(Math.floor(fx), gridSteps - 1);
+                const y0 = Math.min(Math.floor(fy), gridSteps - 1);
+                const x1 = x0 + 1;
+                const y1 = y0 + 1;
+                const tx = fx - x0;
+                const ty = fy - y0;
+                const row = gridSteps + 1;
+                const h00 = grid[y0 * row + x0];
+                const h10 = grid[y0 * row + x1];
+                const h01 = grid[y1 * row + x0];
+                const h11 = grid[y1 * row + x1];
+                return (1 - tx) * (1 - ty) * h00 + tx * (1 - ty) * h10 + (1 - tx) * ty * h01 + tx * ty * h11;
+            };
+        } catch (err) {
+            console.warn('采样全球参考地形边界高程失败，将仅启用裙边封闭:', err);
+            return null;
+        }
+    };
+
+    /**
+     * 计算局部瓦片边界平滑过渡权重（0 = 保留纯正无人机测区高程；1 = 完全对齐外部全球地形）
+     */
+    const createEdgeWeightCalculator = (bounds, rawBounds) => {
+        const [bw, bs, be, bn] = bounds.map(Number);
+        const [rw, rs, re, rn] = (Array.isArray(rawBounds) && rawBounds.length >= 4 ? rawBounds : bounds).map(Number);
+        const spanLon = Math.max(be - bw, 1e-7);
+        const spanLat = Math.max(bn - bs, 1e-7);
+        const minBandLon = spanLon * 0.08;
+        const minBandLat = spanLat * 0.08;
+
+        const wBand = Math.max(rw - bw, minBandLon);
+        const eBand = Math.max(be - re, minBandLon);
+        const sBand = Math.max(rs - bs, minBandLat);
+        const nBand = Math.max(bn - rn, minBandLat);
+
+        const wInner = bw + wBand;
+        const eInner = be - eBand;
+        const sInner = bs + sBand;
+        const nInner = bn - nBand;
+
+        const smoothstep = (t) => t * t * (3 - 2 * t);
+
+        return {
+            innerBounds: [wInner, sInner, eInner, nInner],
+            getWeight: (lonDeg, latDeg) => {
+                const txW = lonDeg < wInner ? Cesium.Math.clamp((wInner - lonDeg) / wBand, 0, 1) : 0;
+                const txE = lonDeg > eInner ? Cesium.Math.clamp((lonDeg - eInner) / eBand, 0, 1) : 0;
+                const tyS = latDeg < sInner ? Cesium.Math.clamp((sInner - latDeg) / sBand, 0, 1) : 0;
+                const tyN = latDeg > nInner ? Cesium.Math.clamp((latDeg - nInner) / nBand, 0, 1) : 0;
+                const sx = smoothstep(Math.max(txW, txE));
+                const sy = smoothstep(Math.max(tyS, tyN));
+                return 1 - (1 - sx) * (1 - sy);
+            },
+        };
+    };
+
+    /**
+     * 对跨接缝的本地 Quantized-Mesh 瓦片执行：
+     * 1) 外圈缓冲带向全球地形平滑高程对齐；2) 外边界裙边加厚至 35m 彻底消除细缝露底黑边
+     */
+    const patchBoundaryTerrainData = (terrainData, tileRect, bounds, edgeCalc, worldSampler, ellipsoid) => {
+        if (!terrainData) return terrainData;
+        const [bw, bs, be, bn] = bounds;
+        const tileW = Cesium.Math.toDegrees(tileRect.west);
+        const tileE = Cesium.Math.toDegrees(tileRect.east);
+        const tileS = Cesium.Math.toDegrees(tileRect.south);
+        const tileN = Cesium.Math.toDegrees(tileRect.north);
+        const edgeEps = 1e-7;
+
+        // 对紧贴外部全球地形的四条外边统一加厚裙边（高倍缩放时原生 skirt 仅 0.2~3m，易露出球体黑底）
+        const minBorderSkirt = 35;
+        if (Math.abs(tileW - bw) <= edgeEps && typeof terrainData._westSkirtHeight === 'number') {
+            terrainData._westSkirtHeight = Math.max(terrainData._westSkirtHeight, minBorderSkirt);
+        }
+        if (Math.abs(tileE - be) <= edgeEps && typeof terrainData._eastSkirtHeight === 'number') {
+            terrainData._eastSkirtHeight = Math.max(terrainData._eastSkirtHeight, minBorderSkirt);
+        }
+        if (Math.abs(tileS - bs) <= edgeEps && typeof terrainData._southSkirtHeight === 'number') {
+            terrainData._southSkirtHeight = Math.max(terrainData._southSkirtHeight, minBorderSkirt);
+        }
+        if (Math.abs(tileN - bn) <= edgeEps && typeof terrainData._northSkirtHeight === 'number') {
+            terrainData._northSkirtHeight = Math.max(terrainData._northSkirtHeight, minBorderSkirt);
+        }
+
+        if (!worldSampler || !edgeCalc || !terrainData._quantizedVertices) {
+            return terrainData;
+        }
+
+        const [wInner, sInner, eInner, nInner] = edgeCalc.innerBounds;
+        // 完全位于测区核心内框的瓦片零改动、零开销
+        if (tileW >= wInner && tileE <= eInner && tileS >= sInner && tileN <= nInner) {
+            return terrainData;
+        }
+
+        const uValues = terrainData._uValues;
+        const vValues = terrainData._vValues;
+        const hValues = terrainData._heightValues;
+        if (!uValues || !vValues || !hValues || hValues.length === 0) {
+            return terrainData;
+        }
+
+        const oldMinH = terrainData._minimumHeight;
+        const oldMaxH = terrainData._maximumHeight;
+        const oldSpan = oldMaxH - oldMinH;
+        const count = hValues.length;
+        const nextElevs = new Float64Array(count);
+        let newMinH = Infinity;
+        let newMaxH = -Infinity;
+        let touched = false;
+
+        for (let i = 0; i < count; i++) {
+            const lon = tileW + (uValues[i] / 32767) * (tileE - tileW);
+            const lat = tileS + (vValues[i] / 32767) * (tileN - tileS);
+            const origElev = oldMinH + (hValues[i] / 32767) * oldSpan;
+            const w = edgeCalc.getWeight(lon, lat);
+            let elev = origElev;
+            if (w > 0) {
+                const targetWorldH = worldSampler(lon, lat);
+                elev = (1 - w) * origElev + w * targetWorldH;
+                touched = true;
+            }
+            nextElevs[i] = elev;
+            if (elev < newMinH) newMinH = elev;
+            if (elev > newMaxH) newMaxH = elev;
+        }
+
+        if (!touched) return terrainData;
+
+        const newSpan = Math.max(newMaxH - newMinH, 0.01);
+        for (let i = 0; i < count; i++) {
+            const q = Math.round(((nextElevs[i] - newMinH) / newSpan) * 32767);
+            hValues[i] = Math.min(32767, Math.max(0, q));
+        }
+
+        terrainData._minimumHeight = newMinH;
+        terrainData._maximumHeight = newMaxH;
+        terrainData._orientedBoundingBox = Cesium.OrientedBoundingBox.fromRectangle(
+            tileRect,
+            newMinH,
+            newMaxH,
+            ellipsoid,
+        );
+        if (terrainData._boundingSphere) {
+            const extraPad = Math.max(0, oldMinH - newMinH, newMaxH - oldMaxH);
+            terrainData._boundingSphere.radius += extraPad;
+        }
+        return terrainData;
+    };
+
+    /**
      * 构建「本地高精 Quantized-Mesh 地形 + 全球 Cesium World Terrain」无缝混合地形 Provider：
      * - 仅在对齐后的局部瓦片安全边界内且层级 >= minZoom 时使用本地静态 .terrain；
-     * - 其余区域与远景缩放透传全球地形，避免全球塌陷及边界 0m 悬崖。
+     * - 外圈缓冲带平滑对齐全球地形并加厚外缘裙边，彻底消除接缝黑边与悬崖。
      */
-    const createHybridTerrainProvider = (worldTerrain, localTerrain, extentMeta) => {
+    const createHybridTerrainProvider = (worldTerrain, localTerrain, extentMeta, worldSampler = null) => {
         const bounds = extentMeta?.bounds;
         if (!Array.isArray(bounds) || bounds.length < 4) {
             return localTerrain;
         }
-        const [sw, ss, se, sn] = bounds.map(Number);
+        const numericBounds = bounds.map(Number);
+        const [sw, ss, se, sn] = numericBounds;
         const rectRad = Cesium.Rectangle.fromDegrees(sw, ss, se, sn);
         const minZoom = Number(extentMeta?.minZoom ?? 16);
         const maxZoom = Number(extentMeta?.maxZoom ?? 21);
         const eps = 1e-9;
+        const edgeCalc = createEdgeWeightCalculator(numericBounds, extentMeta?.rawBounds);
 
         const isInsideLocalTile = (x, y, level) => {
             if (level < minZoom || level > maxZoom) return false;
@@ -557,7 +758,19 @@ export function useCesiumModels() {
             },
             requestTileGeometry: (x, y, level, request) => {
                 if (isInsideLocalTile(x, y, level) && localTerrain.getTileDataAvailable(x, y, level)) {
-                    return localTerrain.requestTileGeometry(x, y, level, request);
+                    const tilePromise = localTerrain.requestTileGeometry(x, y, level, request);
+                    if (!tilePromise) return tilePromise;
+                    const tileRect = localTerrain.tilingScheme.tileXYToRectangle(x, y, level);
+                    return tilePromise.then((terrainData) =>
+                        patchBoundaryTerrainData(
+                            terrainData,
+                            tileRect,
+                            numericBounds,
+                            edgeCalc,
+                            worldSampler,
+                            localTerrain.tilingScheme.ellipsoid,
+                        ),
+                    );
                 }
                 return worldTerrain.requestTileGeometry(x, y, level, request);
             },
@@ -577,12 +790,17 @@ export function useCesiumModels() {
             } catch {}
         }
 
-        const localTerrain = await Cesium.CesiumTerrainProvider.fromUrl(terrainUrl, {
-            requestVertexNormals: true,
-        });
+        const [localTerrain, worldSampler] = await Promise.all([
+            Cesium.CesiumTerrainProvider.fromUrl(terrainUrl, {
+                requestVertexNormals: true,
+            }),
+            worldTerrain && extentMeta?.bounds
+                ? buildWorldHeightSampler(worldTerrain, extentMeta.bounds)
+                : Promise.resolve(null),
+        ]);
 
         const nextProvider = worldTerrain
-            ? createHybridTerrainProvider(worldTerrain, localTerrain, extentMeta)
+            ? createHybridTerrainProvider(worldTerrain, localTerrain, extentMeta, worldSampler)
             : localTerrain;
         viewer.terrainProvider = nextProvider;
         viewer.scene.requestRender();
