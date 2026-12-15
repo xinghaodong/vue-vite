@@ -119,12 +119,12 @@ export function useCesiumModels() {
             } else {
                 const isPointCloud = type === 'pointcloud';
                 primitive = await Cesium.Cesium3DTileset.fromUrl(model.url, {
-                // 1. 先调大缓存上限验证（根据显卡显存给到 4GB，溢出 2GB）
-                cacheBytes: options.cacheBytes ?? 4 * 1024 * 1024 * 1024,
-                maximumCacheOverflowBytes: options.maximumCacheOverflowBytes ?? 2 * 1024 * 1024 * 1024,
+                // 1. 控制瓦片缓存上限（1GB + 溢出 512MB），避免小瓦片数量上升后占满浏览器内存
+                cacheBytes: options.cacheBytes ?? 1024 * 1024 * 1024,
+                maximumCacheOverflowBytes: options.maximumCacheOverflowBytes ?? 512 * 1024 * 1024,
 
-                // 2. 放宽屏幕空间误差；如果是测试阶段，可临时改成 64 看是否立刻停止闪烁
-                maximumScreenSpaceError: options.maximumScreenSpaceError ?? (isPointCloud ? 12 : 32),
+                // 2. 屏幕空间误差设为 20（16~24 折中值，兼顾清晰度与视锥内同屏并发瓦片数）
+                maximumScreenSpaceError: options.maximumScreenSpaceError ?? (isPointCloud ? 12 : 20),
 
                 // 3. 允许跳级加载（关键）：开启后不必把 LOD-2 / LOD-1 全部常驻显存，可省下近一半显存
                 skipLevelOfDetail: true,

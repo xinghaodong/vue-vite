@@ -1146,49 +1146,6 @@ const iscall = data => {
     }
 };
 
-// 创建加载3D Tiles的实例
-const create3DTileset = async modelConfig => {
-    return await Cesium.Cesium3DTileset.fromUrl(modelConfig.url, {
-        // ==== 核心 LOD 调度参数（关闭跳级与动态误差，保留 LOD-2 垫底防闪烁空洞） ====
-        maximumScreenSpaceError: 32,
-        skipLevelOfDetail: false,
-        preferLeaves: false,
-        immediatelyLoadDesiredLevelOfDetail: false,
-        loadSiblings: false,
-        // ==== 显存与缓存控制（当前 Cesium 使用 cacheBytes） ====
-        cacheBytes: 1024 * 1024 * 1024,
-        maximumCacheOverflowBytes: 1024 * 1024 * 1024,
-        preloadWhenHidden: false,
-        // ==== 动态误差关闭，防止静止状态下 SSE 波动引发频繁重采样 ====
-        dynamicScreenSpaceError: false,
-        // ==== 视锥与移动剔除 ====
-        cullWithChildrenBounds: true,
-        cullRequestsWhileMoving: true,
-        cullRequestsWhileMovingMultiplier: 60.0,
-    });
-};
-
-// 应用高度偏移
-const applyHeightOffset = tileset => {
-    console.log('应用高度偏移应用高度偏移应用高度偏移应用高度偏移应用高度偏移应用高度偏移');
-    const findLowestHeight = tile => {
-        const boundingSphere = tile.boundingVolume?.boundingSphere;
-        if (!boundingSphere) return Infinity;
-        const cartographic = Cesium.Cartographic.fromCartesian(boundingSphere.center);
-        return cartographic.height;
-    };
-
-    const height = findLowestHeight(tileset.root);
-    const heightOffset = -height + 60;
-    const boundingSphere = tileset.boundingSphere;
-    const cartographic = Cesium.Cartographic.fromCartesian(boundingSphere.center);
-    const surface = Cesium.Cartesian3.fromRadians(cartographic.longitude, cartographic.latitude, 0);
-    const offset = Cesium.Cartesian3.fromRadians(cartographic.longitude, cartographic.latitude, heightOffset);
-    const translation = Cesium.Cartesian3.subtract(offset, surface, new Cesium.Cartesian3());
-    const modelMatrix = Cesium.Matrix4.fromTranslation(translation);
-    tileset.modelMatrix = modelMatrix;
-};
-
 // 飞向组合包围球
 const flyToCombinedBoundingSphere = (viewerInstance, tilesets) => {
     const boundingSpheres = tilesets.filter(t => t && t.boundingSphere).map(t => t.boundingSphere);
@@ -1235,59 +1192,6 @@ const flyToModelByName = modelName => {
 
 // 用于存储已加载的 tileset，key 为模型名称（如 '寿阳'）
 const modelTilesetsRef = ref(new Map());
-// 加载建筑模型
-const load3DTilesModels = async () => {
-    try {
-        const hasTerrain = !(viewer.value.terrainProvider instanceof Cesium.EllipsoidTerrainProvider);
-        const loadedTilesets = [];
-        for (const model of modelList.value) {
-            if (!model.url) continue;
-            try {
-                const tileset = await create3DTileset({ url: model.url });
-                viewer.value.scene.primitives.add(tileset);
-                loadedTilesets.push(tileset);
-                tileset.debugShowBoundingVolume = true;
-                if (model.name && tileset.boundingSphere?.radius > 0) {
-                    modelBoundingSpheres[model.name] = tileset.boundingSphere;
-                    console.log(`模型 ${model.name} 加载完成!`);
-                } else if (model.name) {
-                    // 新版 Cesium：使用 whenReady() 替代 readyPromise
-                    if (typeof tileset.whenReady === 'function') {
-                        tileset
-                            .whenReady()
-                            .then(() => {
-                                if (tileset.boundingSphere && tileset.boundingSphere.radius > 0) {
-                                    modelBoundingSpheres[model.name] = tileset.boundingSphere;
-                                }
-                            })
-                            .catch(err => {
-                                console.error(`模型 ${model.name} 就绪失败:`, err);
-                            });
-                    } else {
-                        // 兜底：极老版本（基本不会走到这里）
-                        const checkInterval = setInterval(() => {
-                            if (tileset.boundingSphere && tileset.boundingSphere.radius > 0) {
-                                modelBoundingSpheres[model.name] = tileset.boundingSphere;
-                                clearInterval(checkInterval);
-                            }
-                        }, 200);
-                    }
-                }
-                if (!hasTerrain) {
-                    applyHeightOffset(tileset);
-                }
-            } catch (error) {
-                console.error(`加载模型 ${model.url} 失败:`, error);
-                continue;
-            }
-        }
-        if (loadedTilesets.length > 0) {
-            flyToCombinedBoundingSphere(viewer.value, loadedTilesets);
-        }
-    } catch (error) {
-        console.error('3D Tiles加载失败:', error);
-    }
-};
 
 // 重新定义加载函数，支持按需加载+记录
 // const load3DTilesModels = async () => {
