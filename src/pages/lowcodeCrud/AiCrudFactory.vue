@@ -63,7 +63,7 @@
                 :border="true"
             >
                 <template #tableHeader>
-                    <el-button type="primary" :icon="Plus" @click="openCopilotFresh">
+                    <el-button type="primary" @click="openCopilotFresh">
                         打开 AI Copilot 工作台
                     </el-button>
                 </template>
@@ -396,7 +396,7 @@
                                         @reset="handlePreviewReset"
                                     >
                                         <template #tableHeader>
-                                            <el-button type="primary" size="small" :icon="Plus" @click="previewTab = 'form'">
+                                            <el-button type="primary" size="small" @click="previewTab = 'form'">
                                                 试填新增表单
                                             </el-button>
                                         </template>
@@ -483,7 +483,6 @@ import { ref, computed, reactive, watch, onActivated } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
-    Plus,
     Delete,
     MagicStick,
     Promotion,

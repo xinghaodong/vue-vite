@@ -384,6 +384,26 @@
 
                     <div class="group-divider"></div>
 
+                    <!-- 主按钮质感 -->
+                    <div class="segmented-control-item">
+                        <div class="segmented-label-row">
+                            <div class="row-left">
+                                <el-icon class="row-icon"><Pointer /></el-icon>
+                                <span class="row-label">主按钮质感</span>
+                            </div>
+                        </div>
+                        <el-segmented
+                            v-model="layoutStore.buttonStyle"
+                            :options="buttonStyleOptions"
+                            block
+                            size="small"
+                            class="custom-segmented"
+                            @change="(val) => layoutStore.updateSettings({ buttonStyle: val })"
+                        />
+                    </div>
+
+                    <div class="group-divider"></div>
+
                     <!-- 全局组件尺寸 -->
                     <div class="segmented-control-item">
                         <div class="segmented-label-row">
@@ -447,6 +467,7 @@ import {
     Grid,
     Operation,
     List,
+    Pointer,
 } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import useLayoutStore from '@/stores/layout.js';
@@ -491,6 +512,13 @@ const pageTransitionOptions = [
     { label: '无动效', value: 'none' },
     { label: '平滑淡入', value: 'fade' },
     { label: '滑动缩放', value: 'fade-transform' },
+];
+
+// 主按钮质感分段选项
+const buttonStyleOptions = [
+    { label: '通透柔光', value: 'soft' },
+    { label: '经典实心', value: 'solid' },
+    { label: '极简线框', value: 'plain' },
 ];
 
 // 全局组件尺寸分段选项

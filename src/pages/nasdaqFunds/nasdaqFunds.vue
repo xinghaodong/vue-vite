@@ -10,7 +10,7 @@
             :border="true"
         >
             <template #tableHeader>
-                <el-button type="primary" :icon="Plus" @click="addList()">新增关注基金</el-button>
+                <el-button type="primary" @click="addList()">新增关注基金</el-button>
             </template>
 
             <!-- 嵌套展开行插槽 -->
@@ -110,7 +110,6 @@
 
 <script setup>
 import { ref, reactive, watch } from 'vue';
-import { Plus } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { getFundList, getFundSearch, addFund, deleteFund } from '@/api/fund';
 

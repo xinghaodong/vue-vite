@@ -192,7 +192,6 @@
                         <div class="dict-toolbar">
                             <el-button
                                 type="primary"
-                                :icon="Plus"
                                 :disabled="!allDictTypes.length"
                                 @click="openDataDialog()"
                             >

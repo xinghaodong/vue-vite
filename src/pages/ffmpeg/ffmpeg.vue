@@ -12,7 +12,6 @@
             <template #tableHeader>
                 <el-button
                     type="primary"
-                    :icon="Plus"
                     @click="handleAdd"
                 >
                     新增视频
@@ -141,7 +140,7 @@ defineOptions({
     name: 'ffmpegs',
 });
 import { ref, reactive, getCurrentInstance, nextTick } from 'vue';
-import { Plus, QuestionFilled, UploadFilled } from '@element-plus/icons-vue';
+import { QuestionFilled, UploadFilled } from '@element-plus/icons-vue';
 
 const { proxy } = getCurrentInstance();
 const proTableRef = ref(null);

@@ -1,11 +1,8 @@
 <template>
     <div class="pro-table-header">
-        <!-- 左侧：标题与业务按钮区 -->
+        <!-- 左侧：标题与批量选择提示 -->
         <div class="header-left">
             <div v-if="title" class="table-title">{{ title }}</div>
-            <slot name="tableHeader" :selected-list="selectedList" :selected-list-ids="selectedListIds">
-                <!-- 业务按钮插槽 -->
-            </slot>
             <!-- 批量选择提示 -->
             <transition name="el-fade-in-linear">
                 <div v-if="selectedList.length > 0" class="selection-alert">
@@ -17,8 +14,14 @@
             </transition>
         </div>
 
-        <!-- 右侧：大厂级效能工具箱 -->
+        <!-- 右侧：业务操作按钮 + 大厂级效能工具箱 -->
         <div class="header-right">
+            <div v-if="$slots.tableHeader" class="header-actions">
+                <slot name="tableHeader" :selected-list="selectedList" :selected-list-ids="selectedListIds">
+                    <!-- 业务按钮插槽 -->
+                </slot>
+            </div>
+            <span v-if="$slots.tableHeader" class="header-divider"></span>
             <slot name="toolButton">
                 <!-- 1. 局部刷新 -->
                 <el-tooltip content="刷新表格" placement="top">
@@ -170,7 +173,28 @@ const toggleFullscreen = () => {
 .header-right {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 8px;
+    flex-wrap: wrap;
+}
+
+.header-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.header-actions:empty,
+.header-actions:empty + .header-divider {
+    display: none;
+}
+
+.header-divider {
+    width: 1px;
+    height: 16px;
+    background-color: var(--el-border-color-lighter);
+    margin: 0 2px;
 }
 
 :deep(.el-dropdown-menu__item.is-active) {

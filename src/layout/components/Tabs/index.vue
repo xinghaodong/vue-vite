@@ -79,33 +79,35 @@
             </el-dropdown>
         </div>
 
-        <!-- 3. 右键菜单 (使用精准边界计算的平滑浮层) -->
-        <transition name="context-menu-fade">
-            <ul
-                v-if="contextMenuVisible"
-                :style="{ left: menuLeft + 'px', top: menuTop + 'px' }"
-                class="tabs-contextmenu"
-            >
-                <li @click="handleCommand('refresh')">
-                    <el-icon><Refresh /></el-icon>刷新
-                </li>
-                <li v-if="targetTab !== '/index'" @click="handleCommand('closeTarget')">
-                    <el-icon><Close /></el-icon>关闭
-                </li>
-                <li v-if="canCloseLeft" @click="handleCommand('closeLeft')">
-                    <el-icon><Back /></el-icon>关闭左侧
-                </li>
-                <li v-if="canCloseRight" @click="handleCommand('closeRight')">
-                    <el-icon><Right /></el-icon>关闭右侧
-                </li>
-                <li @click="handleCommand('closeOther')">
-                    <el-icon><CircleClose /></el-icon>关闭其他
-                </li>
-                <li @click="handleCommand('closeAll')">
-                    <el-icon><FolderDelete /></el-icon>全部关闭
-                </li>
-            </ul>
-        </transition>
+        <!-- 3. 右键菜单：Teleport 到 body，避免毛玻璃顶栏的 backdrop-filter 把 fixed 定位参照改成标签栏容器 -->
+        <Teleport to="body">
+            <transition name="context-menu-fade">
+                <ul
+                    v-if="contextMenuVisible"
+                    :style="{ left: menuLeft + 'px', top: menuTop + 'px' }"
+                    class="tabs-contextmenu"
+                >
+                    <li @click="handleCommand('refresh')">
+                        <el-icon><Refresh /></el-icon>刷新
+                    </li>
+                    <li v-if="targetTab !== '/index'" @click="handleCommand('closeTarget')">
+                        <el-icon><Close /></el-icon>关闭
+                    </li>
+                    <li v-if="canCloseLeft" @click="handleCommand('closeLeft')">
+                        <el-icon><Back /></el-icon>关闭左侧
+                    </li>
+                    <li v-if="canCloseRight" @click="handleCommand('closeRight')">
+                        <el-icon><Right /></el-icon>关闭右侧
+                    </li>
+                    <li @click="handleCommand('closeOther')">
+                        <el-icon><CircleClose /></el-icon>关闭其他
+                    </li>
+                    <li @click="handleCommand('closeAll')">
+                        <el-icon><FolderDelete /></el-icon>全部关闭
+                    </li>
+                </ul>
+            </transition>
+        </Teleport>
     </div>
 </template>
 

@@ -146,7 +146,7 @@
                 >
                     <template #tableHeader>
                         <div class="member-toolbar">
-                            <el-button type="primary" :icon="Plus" @click="handleAddUser">新增成员</el-button>
+                            <el-button type="primary" @click="handleAddUser">新增成员</el-button>
                             <div v-if="selectedOrgId !== null" class="member-toolbar__switch">
                                 <el-switch
                                     v-model="includeChildren"

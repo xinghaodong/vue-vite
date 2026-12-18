@@ -12,7 +12,7 @@
         >
             <!-- 头部操作按钮区域 -->
             <template #tableHeader="{ selectedListIds }">
-                <el-button type="primary" :icon="Plus" @click="handleAdd">
+                <el-button type="primary" @click="handleAdd">
                     新建数据
                 </el-button>
                 <el-button
@@ -60,7 +60,7 @@
 <script setup>
 import { ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { Plus, Delete, Download, User } from '@element-plus/icons-vue';
+import { Delete, Download, User } from '@element-plus/icons-vue';
 
 const proTableRef = ref(null);
 

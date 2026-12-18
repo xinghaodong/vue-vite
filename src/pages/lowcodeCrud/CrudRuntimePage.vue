@@ -29,7 +29,7 @@
         >
             <!-- 顶部批量与新建操作 -->
             <template #tableHeader="{ selectedListIds }">
-                <el-button type="primary" :icon="Plus" @click="openCreateDialog">
+                <el-button type="primary" @click="openCreateDialog">
                     新建{{ pageMeta.name ? ` · ${pageMeta.name}` : '' }}
                 </el-button>
                 <el-button
@@ -220,7 +220,7 @@
 import { ref, computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Plus, Delete, Edit, View, MagicStick, Promotion, Connection, Loading } from '@element-plus/icons-vue';
+import { Delete, Edit, View, MagicStick, Promotion, Connection, Loading } from '@element-plus/icons-vue';
 import DynamicForm from '@/pages/formDesign/components/DynamicForm.vue';
 import ApprovalDrawer from '@/pages/workbench/components/ApprovalDrawer.vue';
 import { oGet } from '@/utils/request';

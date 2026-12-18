@@ -33,6 +33,7 @@ export const initTheme = () => {
     let savedDarkTone = 'soft';
     let savedGlassHeader = true;
     let savedSidebarStyle = 'capsule';
+    let savedButtonStyle = 'soft';
 
     try {
         const layoutStore = useLayoutStore();
@@ -40,6 +41,7 @@ export const initTheme = () => {
         savedDarkTone = layoutStore.darkTone || savedDarkTone;
         savedGlassHeader = layoutStore.glassHeader ?? savedGlassHeader;
         savedSidebarStyle = layoutStore.sidebarStyle || savedSidebarStyle;
+        savedButtonStyle = layoutStore.buttonStyle || savedButtonStyle;
         layoutStore.syncVisualAttrsToDom();
     } catch (_) {
         try {
@@ -51,12 +53,14 @@ export const initTheme = () => {
                     if (data.darkTone) savedDarkTone = data.darkTone;
                     if (typeof data.glassHeader === 'boolean') savedGlassHeader = data.glassHeader;
                     if (data.sidebarStyle) savedSidebarStyle = data.sidebarStyle;
+                    if (data.buttonStyle) savedButtonStyle = data.buttonStyle;
                     break;
                 }
             }
         } catch (_) {}
         document.documentElement.setAttribute('data-dark-tone', savedDarkTone);
         document.documentElement.setAttribute('data-sidebar-style', savedSidebarStyle);
+        document.documentElement.setAttribute('data-button-style', savedButtonStyle);
         document.documentElement.classList.toggle('app-glass-header', savedGlassHeader);
     }
     applyThemeColor(savedColor, isDark.value, savedDarkTone);

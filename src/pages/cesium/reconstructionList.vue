@@ -18,7 +18,7 @@
                 <el-button type="success" plain :icon="VideoPlay" @click="openRealtimeDemo">
                     🛸 边飞边建流式仿真 (Demo)
                 </el-button>
-                <el-button type="primary" :icon="Plus" @click="openCreateDialog">
+                <el-button type="primary" @click="openCreateDialog">
                     新建实景三维建模
                 </el-button>
             </template>
@@ -636,7 +636,6 @@ import { useRouter } from 'vue-router';
 import {
     Search,
     Refresh,
-    Plus,
     UploadFilled,
     View,
     Document,

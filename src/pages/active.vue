@@ -10,7 +10,7 @@
             :border="true"
         >
             <template #tableHeader>
-                <el-button type="primary" :icon="Plus" @click="handleAdd">新增活动</el-button>
+                <el-button type="primary" @click="handleAdd">新增活动</el-button>
             </template>
 
             <!-- 状态插槽 -->
@@ -51,7 +51,6 @@
 
 <script setup>
 import { ref, reactive, getCurrentInstance } from 'vue';
-import { Plus } from '@element-plus/icons-vue';
 
 const { proxy } = getCurrentInstance();
 const proTableRef = ref(null);

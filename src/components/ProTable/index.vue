@@ -26,7 +26,7 @@
                 @open-col-setting="openColSetting"
                 @clear-selection="clearSelection"
             >
-                <template #tableHeader="scope">
+                <template v-if="$slots.tableHeader" #tableHeader="scope">
                     <slot name="tableHeader" v-bind="scope"></slot>
                 </template>
                 <template #toolButton="scope">

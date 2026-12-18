@@ -10,7 +10,7 @@
             :border="true"
         >
             <template #tableHeader>
-                <el-button type="primary" :icon="Plus" @click="govueFlow()">新增模板</el-button>
+                <el-button type="primary" @click="govueFlow()">新增模板</el-button>
             </template>
 
             <template #operation="{ row }">
@@ -25,7 +25,6 @@
 import { ref, onActivated } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Plus } from '@element-plus/icons-vue';
 import { getWorkflowList, deleteWorkflow } from '@/api/workflow';
 
 const router = useRouter();

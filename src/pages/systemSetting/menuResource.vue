@@ -14,7 +14,7 @@
         >
             <!-- 头部操作按钮区域 -->
             <template #tableHeader>
-                <el-button v-has-permi="['menu:add']" type="primary" :icon="Plus" @click="add">
+                <el-button v-has-permi="['menu:add']" type="primary" @click="add">
                     新增菜单
                 </el-button>
                 <el-button type="primary" plain :icon="Sort" @click="handleSort()">
@@ -89,7 +89,7 @@ defineOptions({
     name: 'resourceManagement',
 });
 import { ref, onMounted, nextTick } from 'vue';
-import { Plus, Sort } from '@element-plus/icons-vue';
+import { Sort } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import useUserInfoStore from '@/stores/user'; //引入仓库
 import { storeToRefs } from 'pinia'; //引入pinia转换

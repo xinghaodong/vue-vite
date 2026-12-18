@@ -4,7 +4,7 @@
         <ProTable ref="proTableRef" title="内部用户与权限管理" :columns="columns" :request-api="getUserList" row-key="id" :border="true">
             <!-- 头部操作按钮区域 -->
             <template #tableHeader>
-                <el-button type="primary" :icon="Plus" @click="handleAdd"> 新增用户 </el-button>
+                <el-button type="primary" @click="handleAdd"> 新增用户 </el-button>
             </template>
 
             <!-- 头像列具名插槽 -->

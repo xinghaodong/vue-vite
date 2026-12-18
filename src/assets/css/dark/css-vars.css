@@ -328,6 +328,42 @@ html.dark .lf-grid svg path {
 }
 
 /* ========================================================================
+ * 4.5 主按钮质感主题预设 (通透柔光 soft / 经典实心 solid / 极简线框 plain)
+ *      基于 Element Plus 主色衍生变量自动适配亮/暗双模式，消除实底色块突兀感
+ * ======================================================================== */
+html[data-button-style='soft'] .el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
+    --el-button-text-color: var(--el-color-primary);
+    --el-button-bg-color: var(--el-color-primary-light-9);
+    --el-button-border-color: var(--el-color-primary-light-7);
+    --el-button-hover-text-color: var(--el-color-primary);
+    --el-button-hover-bg-color: var(--el-color-primary-light-8);
+    --el-button-hover-border-color: var(--el-color-primary-light-5);
+    --el-button-active-text-color: var(--el-color-primary);
+    --el-button-active-bg-color: var(--el-color-primary-light-7);
+    --el-button-active-border-color: var(--el-color-primary);
+    --el-button-disabled-text-color: var(--el-color-primary-light-5);
+    --el-button-disabled-bg-color: var(--el-color-primary-light-9);
+    --el-button-disabled-border-color: var(--el-color-primary-light-8);
+    font-weight: 500;
+}
+
+html[data-button-style='plain'] .el-button--primary:not(.is-plain):not(.is-text):not(.is-link) {
+    --el-button-text-color: var(--el-color-primary);
+    --el-button-bg-color: transparent;
+    --el-button-border-color: var(--el-color-primary-light-5);
+    --el-button-hover-text-color: var(--el-color-primary);
+    --el-button-hover-bg-color: var(--el-color-primary-light-9);
+    --el-button-hover-border-color: var(--el-color-primary);
+    --el-button-active-text-color: var(--el-color-primary);
+    --el-button-active-bg-color: var(--el-color-primary-light-8);
+    --el-button-active-border-color: var(--el-color-primary);
+    --el-button-disabled-text-color: var(--el-color-primary-light-5);
+    --el-button-disabled-bg-color: transparent;
+    --el-button-disabled-border-color: var(--el-color-primary-light-8);
+    font-weight: 500;
+}
+
+/* ========================================================================
  * 5. 通透毛玻璃顶栏与多标签栏 (仅在非画布内容区的导航栏开启磨砂透视)
  * ======================================================================== */
 html.app-glass-header .layout-header-container,

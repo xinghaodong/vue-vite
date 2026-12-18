@@ -11,15 +11,15 @@
         >
             <!-- 头部操作按钮区域 -->
             <template #tableHeader>
-                <el-button type="primary" :icon="Plus" @click="govueFlow()">新增表单</el-button>
-                <el-button type="success" plain :icon="MagicStick" @click="goAiCrudFactory">
+                <el-button type="primary" @click="govueFlow()">新增表单</el-button>
+                <el-button type="primary" plain :icon="MagicStick" @click="goAiCrudFactory">
                     AI 一句话生成 CRUD
                 </el-button>
             </template>
 
             <!-- 状态插槽 -->
             <template #status="{ row }">
-                <el-tag :type="row.status == 1 ? 'success' : 'info'">
+                <el-tag :type="row.status == 1 ? 'success' : 'info'" effect="light">
                     {{ row.status == 1 ? '启用' : '禁用' }}
                 </el-tag>
             </template>
@@ -31,36 +31,43 @@
                 <el-tag v-else type="info" effect="plain">纯表单模板</el-tag>
             </template>
 
-            <!-- 操作列 -->
+            <!-- 操作列：高频动作直达 + 次要/高危操作收口进更多菜单 -->
             <template #operation="{ row }">
                 <div class="form-op-actions">
-                    <el-button type="primary" link @click="startOrStop(row)">
-                        {{ row.status == 2 ? '启用' : '禁用' }}
-                    </el-button>
+                    <el-button type="primary" link @click="govueFlow(row)">编辑</el-button>
                     <el-button type="primary" link @click="handlePreview(row)">预览</el-button>
                     <span class="op-slot-mode">
                         <el-button
                             v-if="row.status == 1"
-                            type="success"
+                            type="primary"
                             link
                             @click="row.crudPageCode ? goRuntimePage(row) : handlePreview(row, 1)"
                         >
                             {{ row.crudPageCode ? '进入台账' : '发起' }}
                         </el-button>
                     </span>
-                    <span class="op-slot-publish">
-                        <el-button
-                            link
-                            :type="row.menuPublished ? 'info' : 'warning'"
-                            :disabled="Boolean(row.menuPublished)"
-                            :title="row.menuPublished ? '已发布到系统菜单，如需修改权限请前往菜单资源管理' : '转为业务台账并发布菜单'"
-                            @click="handlePublishMenu(row)"
-                        >
-                            {{ row.menuPublished ? '已发菜单' : '发布菜单' }}
+                    <el-dropdown trigger="click" @command="(cmd) => handleOperationCommand(cmd, row)">
+                        <el-button type="primary" link class="op-more-btn">
+                            <span>更多</span>
+                            <el-icon class="el-icon--right"><ArrowDown /></el-icon>
                         </el-button>
-                    </span>
-                    <el-button type="primary" link @click="govueFlow(row)">编辑</el-button>
-                    <el-button type="danger" link @click="handleDelete(row)">删除</el-button>
+                        <template #dropdown>
+                            <el-dropdown-menu>
+                                <el-dropdown-item command="toggleStatus">
+                                    {{ row.status == 2 ? '启用表单' : '禁用表单' }}
+                                </el-dropdown-item>
+                                <el-dropdown-item
+                                    command="publishMenu"
+                                    :disabled="Boolean(row.menuPublished)"
+                                >
+                                    {{ row.menuPublished ? '已发菜单' : '发布菜单' }}
+                                </el-dropdown-item>
+                                <el-dropdown-item command="delete" divided class="op-danger-item">
+                                    删除
+                                </el-dropdown-item>
+                            </el-dropdown-menu>
+                        </template>
+                    </el-dropdown>
                 </div>
             </template>
         </ProTable>
@@ -115,7 +122,7 @@
 import { ref, onActivated } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Plus, MagicStick } from '@element-plus/icons-vue';
+import { MagicStick, ArrowDown } from '@element-plus/icons-vue';
 import DynamicForm from './components/DynamicForm.vue';
 import MenuFormDialog from '@/pages/systemSetting/components/MenuFormDialog.vue';
 import useUserInfoStore from '@/stores/user.js';
@@ -220,7 +227,7 @@ const columns = [
             },
         },
     },
-    { prop: 'operation', label: '操作', width: 340, fixed: 'right', align: 'center', showOverflowTooltip: false },
+    { prop: 'operation', label: '操作', width: 245, fixed: 'right', align: 'center', showOverflowTooltip: false },
 ];
 
 // ProTable 数据请求驱动适配 (直接解构透传，零冗余空值清洗)
@@ -378,6 +385,16 @@ const startOrStop = async row => {
     }
 };
 
+const handleOperationCommand = (command, row) => {
+    if (command === 'toggleStatus') {
+        startOrStop(row);
+    } else if (command === 'publishMenu') {
+        handlePublishMenu(row);
+    } else if (command === 'delete') {
+        handleDelete(row);
+    }
+};
+
 const handleDelete = async row => {
     try {
         await ElMessageBox.confirm('确定要删除该表单吗?', '提示', {
@@ -412,30 +429,31 @@ const handleDelete = async row => {
 }
 .form-op-actions {
     display: flex;
-    width: 100%;
+    width: fit-content;
+    margin: 0 auto;
     align-items: center;
     justify-content: flex-start;
     gap: 10px;
     white-space: nowrap;
 }
-.form-op-actions :deep(.el-button + .el-button) {
-    margin-left: 0;
-}
 .form-op-actions .op-slot-mode {
     display: inline-flex;
     align-items: center;
     justify-content: flex-start;
-    min-width: 60px;
+    width: 64px;
     flex-shrink: 0;
 }
-.form-op-actions .op-slot-publish {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-start;
-    min-width: 60px;
-    flex-shrink: 0;
+.form-op-actions :deep(.el-button + .el-button) {
+    margin-left: 0;
 }
 .form-op-actions :deep(.el-button) {
     flex-shrink: 0;
+}
+.op-more-btn {
+    display: inline-flex;
+    align-items: center;
+}
+:global(.op-danger-item) {
+    color: var(--el-color-danger) !important;
 }
 </style>

@@ -13,7 +13,7 @@
         >
             <!-- 头部操作按钮区域 -->
             <template #tableHeader>
-                <el-button type="primary" :icon="Plus" @click="add">新增角色</el-button>
+                <el-button type="primary" @click="add">新增角色</el-button>
             </template>
 
             <!-- 状态列插槽 -->
@@ -123,7 +123,6 @@ defineOptions({
     name: 'roleManagement',
 });
 import { ref, reactive, onMounted, nextTick } from 'vue';
-import { Plus } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import {
     getRoleList,

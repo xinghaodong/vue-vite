@@ -31,7 +31,7 @@ export const defaultLayoutSettings = {
 
     // 2. 界面显示与功能开关
     showBreadcrumb: true,
-    showBreadcrumbIcon: true,
+    showBreadcrumbIcon: false,
     showTabs: true,
     showTabsIcon: true,
     // 顶栏与标签栏毛玻璃通透效果
@@ -42,6 +42,8 @@ export const defaultLayoutSettings = {
     tabsStyle: 'card',
     // 侧边栏菜单风格: 'capsule' (悬浮胶囊) | 'classic' (经典线条)
     sidebarStyle: 'capsule',
+    // 主按钮质感: 'soft' (通透柔光) | 'solid' (经典实心) | 'plain' (极简线框)
+    buttonStyle: 'soft',
 
     // 3. 路由页面转场动画: 'none' (无) | 'fade' (淡入淡出) | 'fade-transform' (缩放滑动)
     pageTransition: 'fade-transform',
@@ -139,6 +141,7 @@ export const useLayoutStore = defineStore('layout', {
                     menuAccordion: this.menuAccordion,
                     tabsStyle: this.tabsStyle,
                     sidebarStyle: this.sidebarStyle,
+                    buttonStyle: this.buttonStyle,
                     pageTransition: this.pageTransition,
                     componentSize: this.componentSize,
                 };
@@ -156,9 +159,11 @@ export const useLayoutStore = defineStore('layout', {
             const rootEl = document.documentElement;
             const tone = this.darkTone || defaultLayoutSettings.darkTone;
             const sidebar = this.sidebarStyle || defaultLayoutSettings.sidebarStyle;
+            const buttonStyle = this.buttonStyle || defaultLayoutSettings.buttonStyle;
 
             rootEl.setAttribute('data-dark-tone', tone);
             rootEl.setAttribute('data-sidebar-style', sidebar);
+            rootEl.setAttribute('data-button-style', buttonStyle);
             rootEl.classList.toggle('app-glass-header', Boolean(this.glassHeader));
         },
 
