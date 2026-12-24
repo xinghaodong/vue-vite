@@ -22,7 +22,7 @@
                         :key="t.odmUuid"
                         :label="t.name"
                         :value="t.odmUuid"
-                    />
+                    /> 
                 </el-select>
                 <span v-else class="model-name" :title="currentModelName">{{ currentModelName }}</span>
                 <span v-if="currentTypeLabel" class="model-sub-type">{{ currentTypeLabel }}</span>
@@ -2124,11 +2124,99 @@ onMounted(async () => {
                   terrainProvider: new Cesium.EllipsoidTerrainProvider(),
                   baseLayer: false,
               }
-            : {}),
+            : {
+                  // 本地山西地形服务（Quantized-Mesh 1.0，layer.json 位于根路径）
+                  terrainProviderPromise: Cesium.CesiumTerrainProvider.fromUrl('http://127.0.0.1:8090/', {
+                      requestVertexNormals: true,
+                  }),
+              }),
     });
     if (onlyModelPreview && viewer.value) {
         viewer.value.imageryLayers.removeAll();
         viewer.value.scene.globe.show = false;
+    } else if (viewer.value) {
+        // 1. 卫星影像 + 中文街道/道路/地名注记：统一使用天地图 (CGCS2000，与 WGS84 几乎零偏移)
+        const TDT_KEY = 'ae8fb126683eaf6841ccd6d009cc8cae';
+        const tdtSubdomains = ['0', '1', '2', '3', '4', '5', '6', '7'];
+        viewer.value.imageryLayers.removeAll();
+        viewer.value.imageryLayers.addImageryProvider(
+            new Cesium.WebMapTileServiceImageryProvider({
+                url: `https://t{s}.tianditu.gov.cn/img_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=img&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={TileMatrix}&TILEROW={TileRow}&TILECOL={TileCol}&tk=${TDT_KEY}`,
+                subdomains: tdtSubdomains,
+                layer: 'img',
+                style: 'default',
+                format: 'tiles',
+                tileMatrixSetID: 'w',
+                maximumLevel: 18,
+            })
+        );
+        viewer.value.imageryLayers.addImageryProvider(
+            new Cesium.WebMapTileServiceImageryProvider({
+                url: `https://t{s}.tianditu.gov.cn/cia_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=cia&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={TileMatrix}&TILEROW={TileRow}&TILECOL={TileCol}&tk=${TDT_KEY}`,
+                subdomains: tdtSubdomains,
+                layer: 'cia',
+                style: 'default',
+                format: 'tiles',
+                tileMatrixSetID: 'w',
+                maximumLevel: 18,
+            })
+        );
+
+        // 2. 用山西省边界 GeoJSON (EPSG:4490 / CGCS2000，与 WGS84 几乎零偏移) 反向裁切地球，只保留山西省内
+        try {
+            const resp = await fetch('/山西省_省.geojson');
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const geojson = await resp.json();
+            const polygons = [];
+
+            for (const feature of geojson.features || []) {
+                const geom = feature?.geometry;
+                if (!geom) continue;
+                const multiRings =
+                    geom.type === 'MultiPolygon'
+                        ? geom.coordinates
+                        : geom.type === 'Polygon'
+                          ? [geom.coordinates]
+                          : [];
+
+                for (const poly of multiRings) {
+                    const outer = poly?.[0];
+                    if (!Array.isArray(outer) || outer.length < 4) continue;
+                    // 去掉闭合重复的最后一个点，避免 ClippingPolygon 出现退化边
+                    const first = outer[0];
+                    const last = outer[outer.length - 1];
+                    const ring =
+                        first[0] === last[0] && first[1] === last[1]
+                            ? outer.slice(0, -1)
+                            : outer;
+
+                    const flatDeg = [];
+                    for (const pt of ring) {
+                        flatDeg.push(pt[0], pt[1]);
+                    }
+                    const positions = Cesium.Cartesian3.fromDegreesArray(flatDeg);
+                    polygons.push(new Cesium.ClippingPolygon({ positions }));
+
+                    // 叠加贴地省界高亮线，清晰标识山西边界
+                    viewer.value.entities.add({
+                        name: '山西省边界',
+                        polyline: {
+                            positions: [...positions, positions[0]],
+                            width: 2.5,
+                            clampToGround: true,
+                            material: Cesium.Color.CYAN,
+                        },
+                    });
+                }
+            }
+
+            if (polygons.length > 0) {
+                // 改用源头裁切 DEM 后，不再镂空地球，外省底图与街道标注照常显示
+                viewer.value.scene.globe.clippingPolygons = undefined;
+            }
+        } catch (err) {
+            console.warn('山西省边界 GeoJSON 加载或裁切失败:', err);
+        }
     }
 
     // 2. 核心模式分流：三维漫游模式 VS 航线规划模式

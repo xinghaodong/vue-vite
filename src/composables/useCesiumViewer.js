@@ -82,17 +82,19 @@ export function useCesiumViewer(defaultContainerId = 'cesiumContainer1') {
         } else if (customOptions.terrainProvider) {
             terrainProvider = customOptions.terrainProvider;
         } else {
-            try {
-                console.log('正在加载 Cesium 官方原生全球高精地形 (createWorldTerrainAsync)...');
-                terrainProvider = await Cesium.createWorldTerrainAsync({
-                    requestWaterMask: true,    // 航测陆地场景关闭水面法线贴图，防止纹理解码报错
-                    requestVertexNormals: true, // 请求顶点法线用于光照效果
-                });
-                console.log('Cesium 官方全球真实地形已成功挂载');
-            } catch (err) {
-                console.warn('Cesium 全球地形加载受阻，回退到平滑椭球面地形:', err);
-                terrainProvider = new Cesium.EllipsoidTerrainProvider();
-            }
+            // 默认的 Cesium 官方全球地形服务已暂时注释，改用页面传入的本地地形服务
+            // try {
+            //     console.log('正在加载 Cesium 官方原生全球高精地形 (createWorldTerrainAsync)...');
+            //     terrainProvider = await Cesium.createWorldTerrainAsync({
+            //         requestWaterMask: true,    // 航测陆地场景关闭水面法线贴图，防止纹理解码报错
+            //         requestVertexNormals: true, // 请求顶点法线用于光照效果
+            //     });
+            //     console.log('Cesium 官方全球真实地形已成功挂载');
+            // } catch (err) {
+            //     console.warn('Cesium 全球地形加载受阻，回退到平滑椭球面地形:', err);
+            //     terrainProvider = new Cesium.EllipsoidTerrainProvider();
+            // }
+            terrainProvider = new Cesium.EllipsoidTerrainProvider();
         }
 
         // 4. 构建 Viewer 基础参数（直接使用 Cesium 官方原生全球底图与地形，剥离对天地图的依赖）
