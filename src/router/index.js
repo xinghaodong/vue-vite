@@ -105,6 +105,12 @@ const router = createRouter({
             component: () => import('@/pages/cesium/reconstructionReport.vue'),
             meta: { title: '实景三维中文质检报告' },
         },
+        {
+            name: 'aiRoutePlan',
+            path: '/ai-route-plan',
+            component: () => import('@/pages/cesium/aiRoutePlan/index.vue'),
+            meta: { title: 'AI 航线规划工作台' },
+        },
         // 官方规范 Catch-all 404 路由：匹配所有未命中路径，彻底消除首屏[VUE_ROUTER_R0004]警告
         // {
         //     path: '/:pathMatch(.*)*',

@@ -65,6 +65,9 @@ axios.interceptors.request.use(
 // 响应拦截器
 axios.interceptors.response.use(
     response => {
+        if (response.config?.responseType === 'blob' || response.data instanceof Blob) {
+            return Promise.resolve(response);
+        }
         if (response.data.code === 401) {
             if (!isRefreshing) {
                 isRefreshing = true;

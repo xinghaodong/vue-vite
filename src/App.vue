@@ -2,8 +2,9 @@
     <el-config-provider :locale="zhCn" :size="componentSize">
         <div id="app">
             <router-view></router-view>
-            <!-- AI 智能助手悬浮触发入口 (支持任意自由拖拽与点击防误触) -->
+            <!-- AI 智能助手悬浮触发入口 (仅非航线规划页显示，支持自由拖拽与点击防误触) -->
             <div
+                v-if="showGlobalAiFloat"
                 class="ai-float-trigger"
                 :class="{ 'is-dragging': isDragging }"
                 :style="{
@@ -50,12 +51,16 @@
 <script setup>
 import WujieVue from 'wujie-vue3';
 import { ref, watch, computed, reactive, onMounted, onBeforeUnmount } from 'vue';
+import { useRoute } from 'vue-router';
 import zhCn from 'element-plus/es/locale/lang/zh-cn';
 import useLayoutStore from '@/stores/layout.js';
 import { initTheme } from '@/composables/useTheme';
 
 // 应用首屏初始化主题与主色色阶
 initTheme();
+
+const route = useRoute();
+const showGlobalAiFloat = computed(() => !String(route.path || '').includes('ai-route-plan'));
 
 const layoutStore = useLayoutStore();
 const componentSize = computed(() => layoutStore.componentSize);
