@@ -2,7 +2,12 @@
     <aside class="fh-left-rail">
         <header class="rail-header">
             <span class="header-title">航线规划</span>
-            <span class="drone-badge">M4TD</span>
+            <div class="header-right">
+                <button type="button" class="saved-btn" @click="$emit('open-saved')">
+                    已保存
+                </button>
+                <span class="drone-badge">M4TD</span>
+            </div>
         </header>
 
         <!-- 司空 2 顶部 3 格概览条（图标上 + 数值下，无斜杠 0） -->
@@ -396,6 +401,7 @@ const emit = defineEmits([
     'clear',
     'toggle-layer',
     'reload-layers',
+    'open-saved',
 ]);
 
 const localForm = computed(() => props.form);
@@ -490,6 +496,29 @@ const handleQuickAdd = placeId => {
     font-weight: 600;
     color: #efefef;
     letter-spacing: 0.2px;
+}
+
+.header-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.saved-btn {
+    border: 1px solid #353842;
+    background: #222222;
+    color: #cbd5e1;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    cursor: pointer;
+    line-height: 1.4;
+}
+
+.saved-btn:hover {
+    background: #2f323b;
+    color: #ffffff;
+    border-color: #4b5060;
 }
 
 .drone-badge {

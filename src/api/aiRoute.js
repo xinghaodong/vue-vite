@@ -78,3 +78,38 @@ export function cacheRoutePlace(payload) {
 export function searchRouteRoads(params = {}) {
     return oGet('/route/roads', params);
 }
+
+/**
+ * 保存新航线到 MySQL（复用既有 /cesium/create）
+ */
+export function saveAiRoute(payload) {
+    return oPost('/cesium/create', payload);
+}
+
+/**
+ * 覆盖更新已保存航线（复用既有 /cesium/update）
+ */
+export function updateSavedRoute(payload) {
+    return oPost('/cesium/update', payload);
+}
+
+/**
+ * 查询已保存航线列表（复用既有 /cesium/list，按更新时间倒序）
+ */
+export function listSavedRoutes(params = { page: 1, pageSize: 50 }) {
+    return oGet('/cesium/list', params);
+}
+
+/**
+ * 查询已保存航线详情（复用既有 /cesium/detail，含按 seq 排序的航点与动作）
+ */
+export function getSavedRouteDetail(id) {
+    return oGet('/cesium/detail', { id });
+}
+
+/**
+ * 删除已保存航线（复用既有 /cesium/delete）
+ */
+export function deleteSavedRoute(id) {
+    return oPost('/cesium/delete', { id });
+}

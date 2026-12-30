@@ -172,6 +172,132 @@ const shortLabelName = (raw, maxLen = 10) => {
     return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen)}…` : cleaned;
 };
 
+// M4TD 广角镜头参考视场角（保守值用于 Cesium 视锥体示意）
+const FRUSTUM_HFOV_RAD = Cesium.Math.toRadians(70);
+const FRUSTUM_VFOV_RAD = Cesium.Math.toRadians(54);
+const FRUSTUM_TAN_H = Math.tan(FRUSTUM_HFOV_RAD / 2);
+const FRUSTUM_TAN_V = Math.tan(FRUSTUM_VFOV_RAD / 2);
+
+/**
+ * 为配置了云台/航向/拍照动作的航点绘制 3D 相机视锥体与地面投影框（兼容 requestRenderMode 按需渲染）
+ */
+function addWaypointFrustum(ds, wp, idx, topPos) {
+    const acts = Array.isArray(wp.actions) ? wp.actions : [];
+    const yawAct = acts.find(a => a.type === 'rotateYaw');
+    const gimbalAct = acts.find(a => a.type === 'gimbalPitch');
+    const photoAct = acts.find(a => a.type === 'takePhoto');
+    if (!yawAct && !gimbalAct && !photoAct) return;
+
+    const yawDeg = yawAct ? Number(yawAct.headingDeg) : Number(wp.heading ?? 0);
+    const pitchDeg = gimbalAct
+        ? Number(gimbalAct.pitchDeg)
+        : photoAct
+          ? -90
+          : -25;
+
+    const yawRad = Cesium.Math.toRadians(Number.isFinite(yawDeg) ? yawDeg : 0);
+    const pitchRad = Cesium.Math.toRadians(Math.max(-90, Math.min(30, Number.isFinite(pitchDeg) ? pitchDeg : -90)));
+
+    // 局部 ENU 基向量（东 X，北 Y，天 Z），确保 pitch = -90° 时无万向节奇异点
+    const fx = Math.sin(yawRad);
+    const fy = Math.cos(yawRad);
+    const rx = Math.cos(yawRad);
+    const ry = -Math.sin(yawRad);
+
+    const cosP = Math.cos(pitchRad);
+    const sinP = Math.sin(pitchRad);
+    const forward = [fx * cosP, fy * cosP, sinP];
+    const up = [-fx * sinP, -fy * sinP, cosP];
+    const right = [rx, ry, 0];
+
+    const agl = Math.max(20, Number(wp.aslHeight ?? 900) - Number(wp.groundAsl ?? 780));
+    const maxRayDist = Math.min(240, Math.max(agl * 2.4, 90));
+    const enuMatrix = Cesium.Transforms.eastNorthUpToFixedFrame(topPos);
+
+    const cornerSigns = [
+        [-1, 1],  // 左上
+        [1, 1],   // 右上
+        [1, -1],  // 右下
+        [-1, -1], // 左下
+    ];
+
+    const corners = [];
+    let allHitGround = true;
+    for (const [sx, sy] of cornerSigns) {
+        let dx = forward[0] + right[0] * sx * FRUSTUM_TAN_H + up[0] * sy * FRUSTUM_TAN_V;
+        let dy = forward[1] + right[1] * sx * FRUSTUM_TAN_H + up[1] * sy * FRUSTUM_TAN_V;
+        let dz = forward[2] + right[2] * sx * FRUSTUM_TAN_H + up[2] * sy * FRUSTUM_TAN_V;
+        const len = Math.hypot(dx, dy, dz) || 1;
+        dx /= len;
+        dy /= len;
+        dz /= len;
+
+        let t = Math.min(maxRayDist, 120);
+        if (dz < -0.05) {
+            const groundT = -agl / dz;
+            if (groundT > 0 && groundT <= maxRayDist) {
+                t = groundT;
+            } else {
+                allHitGround = false;
+            }
+        } else {
+            allHitGround = false;
+        }
+
+        const localPt = new Cesium.Cartesian3(dx * t, dy * t, dz * t);
+        corners.push(Cesium.Matrix4.multiplyByPoint(enuMatrix, localPt, new Cesium.Cartesian3()));
+    }
+
+    const edgeColor = Cesium.Color.fromCssColorString('#38bdf8').withAlpha(0.88);
+    const faceColor = Cesium.Color.fromCssColorString('#22d3ee').withAlpha(0.14);
+    const footprintColor = Cesium.Color.fromCssColorString('#22d3ee').withAlpha(allHitGround ? 0.14 : 0.08);
+
+    // 4 条侧棱线
+    for (let k = 0; k < 4; k++) {
+        ds.entities.add({
+            id: `route_frustum_edge_${idx}_${k}`,
+            polyline: {
+                positions: [topPos, corners[k]],
+                width: 1.4,
+                material: edgeColor,
+            },
+        });
+    }
+
+    // 4 个半透明视锥侧面
+    for (let k = 0; k < 4; k++) {
+        const next = (k + 1) % 4;
+        ds.entities.add({
+            id: `route_frustum_face_${idx}_${k}`,
+            polygon: {
+                hierarchy: new Cesium.PolygonHierarchy([topPos, corners[k], corners[next]]),
+                perPositionHeight: true,
+                material: faceColor,
+                outline: false,
+            },
+        });
+    }
+
+    // 底边框 & 地面投影框
+    ds.entities.add({
+        id: `route_frustum_frame_${idx}`,
+        polyline: {
+            positions: [...corners, corners[0]],
+            width: 1.6,
+            material: edgeColor,
+        },
+    });
+    ds.entities.add({
+        id: `route_frustum_cap_${idx}`,
+        polygon: {
+            hierarchy: new Cesium.PolygonHierarchy(corners),
+            perPositionHeight: true,
+            material: footprintColor,
+            outline: false,
+        },
+    });
+}
+
 /**
  * 航线与任务标记渲染 Hook（大疆司空 2 工业平面风格）
  * - 机巢 (H)：绿色圆角方块标记
@@ -422,7 +548,7 @@ export function useRouteRenderer(viewerRef) {
             const targetShort = isMatchedTarget ? shortLabelName(targetPts[matchedTargetIdx]?.name, 10) : '';
             const endShort = shortLabelName(endPt?.name, 10);
 
-            const labelText = isStart
+            const baseLabelText = isStart
                 ? dockShort
                     ? `起飞 ${alt}m\n${dockShort}`
                     : `起飞 ${alt}m`
@@ -435,6 +561,14 @@ export function useRouteRenderer(viewerRef) {
                         ? `巡${matchedTargetIdx + 1} · ${alt}m\n${targetShort}`
                         : `巡${matchedTargetIdx + 1} · ${alt}m`
                     : `${wp.seq ?? idx + 1} · ${alt}m`;
+
+            const acts = Array.isArray(wp.actions) ? wp.actions : [];
+            const actMarks = [];
+            if (acts.some(a => a.type === 'rotateYaw')) actMarks.push('↻');
+            if (acts.some(a => a.type === 'gimbalPitch')) actMarks.push('∠');
+            if (acts.some(a => a.type === 'hover')) actMarks.push('⏱');
+            if (acts.some(a => a.type === 'takePhoto')) actMarks.push('📷');
+            const labelText = actMarks.length > 0 ? `${baseLabelText} ${actMarks.join('')}` : baseLabelText;
 
             const isTwoLine = labelText.includes('\n');
 
@@ -462,6 +596,9 @@ export function useRouteRenderer(viewerRef) {
                     waypointIndex: idx,
                 },
             });
+
+            // 若该航点配置了云台/航向/拍照动作，绘制 3D 相机视锥体示意
+            addWaypointFrustum(ds, wp, idx, topPos);
         });
         requestRender();
     };

@@ -63,6 +63,25 @@
             </div>
 
             <div class="export-section">
+                <div class="save-row">
+                    <button
+                        v-if="savedRouteId"
+                        type="button"
+                        class="save-btn is-primary"
+                        :disabled="saving || validating"
+                        @click="$emit('update-saved')"
+                    >
+                        {{ saving ? '保存中…' : '更新保存' }}
+                    </button>
+                    <button
+                        type="button"
+                        class="save-btn"
+                        :disabled="saving || validating"
+                        @click="$emit('save-route')"
+                    >
+                        {{ savedRouteId ? '另存为' : saving ? '保存中…' : '保存航线' }}
+                    </button>
+                </div>
                 <button
                     type="button"
                     class="export-btn"
@@ -107,9 +126,11 @@ const props = defineProps({
     returnToHome: { type: Boolean, default: false },
     validating: { type: Boolean, default: false },
     exporting: { type: Boolean, default: false },
+    saving: { type: Boolean, default: false },
+    savedRouteId: { type: [Number, String, null], default: null },
 });
 
-defineEmits(['export-kmz']);
+defineEmits(['export-kmz', 'save-route', 'update-saved']);
 
 const statusClass = computed(() => {
     if (props.validating) return 'is-pending';
@@ -324,7 +345,46 @@ const formatDuration = sec => {
 .export-section {
     display: flex;
     flex-direction: column;
+    gap: 8px;
+}
+
+.save-row {
+    display: flex;
     gap: 6px;
+}
+
+.save-btn {
+    flex: 1;
+    height: 34px;
+    border: 1px solid #383b45;
+    border-radius: 6px;
+    background: #26282f;
+    color: #e5e7eb;
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.15s ease;
+}
+
+.save-btn:hover:not(:disabled) {
+    background: #32353f;
+    color: #ffffff;
+}
+
+.save-btn.is-primary {
+    border-color: #2563eb;
+    background: #1d3557;
+    color: #93c5fd;
+}
+
+.save-btn.is-primary:hover:not(:disabled) {
+    background: #24436e;
+    color: #dbeafe;
+}
+
+.save-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
 }
 
 .export-btn {
