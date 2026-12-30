@@ -1009,26 +1009,46 @@ const handleLoadSavedRoute = async id => {
                 actions: Array.isArray(w.actions) ? w.actions : [],
             }));
 
+        const findMatchingPlaceId = (pt, preferredName = '') => {
+            if (!pt || !Array.isArray(places.value) || !places.value.length) return '';
+            const near = places.value.filter(p => approxDistanceM(p, pt) < 50);
+            if (!near.length) return '';
+            const targetName = cleanPlaceName(preferredName);
+            if (targetName) {
+                const exact = near.find(p => cleanPlaceName(p.name) === targetName);
+                if (exact) return exact.id;
+            }
+            near.sort((a, b) => approxDistanceM(a, pt) - approxDistanceM(b, pt));
+            return near[0].id;
+        };
+
         const firstWp = restoredWps[0];
         const lastWp = restoredWps[restoredWps.length - 1];
-        selectedDockId.value = '';
-        dockPt.value = { lon: firstWp.lon, lat: firstWp.lat, name: detail.dockName || '已保存起飞点' };
+        const dockName = detail.dockName || '已保存起飞点';
+        dockPt.value = { lon: firstWp.lon, lat: firstWp.lat, name: dockName };
+        selectedDockId.value = findMatchingPlaceId(dockPt.value, dockName);
 
         if (isLoop) {
             selectedEndId.value = '';
             endPt.value = null;
         } else {
-            selectedEndId.value = '';
-            endPt.value = { lon: lastWp.lon, lat: lastWp.lat, name: detail.endName || '已保存终点' };
+            const endName = detail.endName || '已保存终点';
+            endPt.value = { lon: lastWp.lon, lat: lastWp.lat, name: endName };
+            selectedEndId.value = findMatchingPlaceId(endPt.value, endName);
         }
 
         targetPts.value = Array.isArray(detail.targetPoints)
-            ? detail.targetPoints.map((t, idx) => ({
-                  id: '',
-                  lon: Number(t.lon),
-                  lat: Number(t.lat),
-                  name: t.name || `巡检点${idx + 1}`,
-              }))
+            ? detail.targetPoints.map((t, idx) => {
+                  const pt = {
+                      lon: Number(t.lon),
+                      lat: Number(t.lat),
+                      name: t.name || `巡检点${idx + 1}`,
+                  };
+                  return {
+                      id: findMatchingPlaceId(pt, pt.name),
+                      ...pt,
+                  };
+              })
             : [];
 
         waypoints.value = restoredWps;
@@ -1256,6 +1276,17 @@ const buildChatContext = () => {
             actions: Array.isArray(w.actions) ? w.actions : [],
         }));
     }
+    if (activeSavedRouteName.value) {
+        ctx.savedRouteName = activeSavedRouteName.value;
+    }
+    if (validationReport.value && waypoints.value.length >= 2) {
+        ctx.validationSummary = {
+            totalDistanceM: Number(validationReport.value.totalDistanceM) || 0,
+            estimatedTimeSec: Number(validationReport.value.estimatedTimeSec) || 0,
+            passed: Boolean(validationReport.value.passed),
+            isSimulated: Boolean(validationReport.value.isSimulated),
+        };
+    }
     return ctx;
 };
 
@@ -1358,7 +1389,12 @@ const syncContextFromResolved = (resolvedPlaces, parsedIntent) => {
     syncMarkers();
 };
 
-const sendChatRequest = async ({ message, confirmPlaceSelections = undefined, displayText = null }) => {
+const sendChatRequest = async ({
+    message,
+    confirmPlaceSelections = undefined,
+    pendingToolCalls = undefined,
+    displayText = null,
+}) => {
     const trimmed = String(message || '').trim();
     if (!trimmed) return;
 
@@ -1378,6 +1414,9 @@ const sendChatRequest = async ({ message, confirmPlaceSelections = undefined, di
         };
         if (confirmPlaceSelections?.length) {
             payload.confirmPlaceSelections = confirmPlaceSelections;
+        }
+        if (pendingToolCalls?.length) {
+            payload.pendingToolCalls = pendingToolCalls;
         }
 
         const res = await chatAiRoute(payload);
@@ -1479,6 +1518,7 @@ const sendChatRequest = async ({ message, confirmPlaceSelections = undefined, di
             externalAmbiguities,
             warnings: data.warnings || [],
             sourcePrompt: trimmed,
+            pendingToolCalls: Array.isArray(data.pendingToolCalls) ? data.pendingToolCalls : null,
             confirmed: false,
             routeSummary,
         });
@@ -1557,6 +1597,7 @@ const handleConfirmPlaces = async ({ messageId, sourcePrompt, items = [], select
     await sendChatRequest({
         message: sourcePrompt || '确认地点并规划航线',
         confirmPlaceSelections: confirmSelections,
+        pendingToolCalls: targetMsg?.pendingToolCalls || undefined,
         displayText: `已确认地点：${label}`,
     });
 };
