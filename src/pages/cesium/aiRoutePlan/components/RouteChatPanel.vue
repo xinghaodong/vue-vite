@@ -383,6 +383,20 @@ const submit = () => {
     emit('send', text);
 };
 
+const scrollToBottom = async () => {
+    await nextTick();
+    const apply = () => {
+        if (scrollRef.value) {
+            scrollRef.value.scrollTop = scrollRef.value.scrollHeight;
+        }
+    };
+    apply();
+    requestAnimationFrame(() => {
+        apply();
+        requestAnimationFrame(apply);
+    });
+};
+
 watch(
     () => props.messages.length,
     async (newLen, oldLen) => {
@@ -398,20 +412,14 @@ watch(
                 }
             }
         }
-        await nextTick();
-        if (scrollRef.value) {
-            scrollRef.value.scrollTop = scrollRef.value.scrollHeight;
-        }
+        await scrollToBottom();
     },
 );
 
 watch(
     () => props.loading,
     async () => {
-        await nextTick();
-        if (scrollRef.value) {
-            scrollRef.value.scrollTop = scrollRef.value.scrollHeight;
-        }
+        await scrollToBottom();
     },
 );
 

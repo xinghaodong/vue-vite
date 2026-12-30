@@ -75,7 +75,7 @@
                     />
                 </el-select>
                 <div v-if="dockPt" class="coord-line">
-                    {{ dockPt.lon.toFixed(6) }}, {{ dockPt.lat.toFixed(6) }}
+                    <span v-if="!selectedDockId && dockPt.name" class="coord-name">{{ cleanName(dockPt.name) }} · </span>{{ dockPt.lon.toFixed(6) }}, {{ dockPt.lat.toFixed(6) }}
                 </div>
 
                 <div class="loop-row">
@@ -189,7 +189,7 @@
                     />
                 </el-select>
                 <div v-if="endPt" class="coord-line">
-                    {{ endPt.lon.toFixed(6) }}, {{ endPt.lat.toFixed(6) }}
+                    <span v-if="!selectedEndId && endPt.name" class="coord-name">{{ cleanName(endPt.name) }} · </span>{{ endPt.lon.toFixed(6) }}, {{ endPt.lat.toFixed(6) }}
                 </div>
             </section>
 
@@ -697,6 +697,11 @@ const handleQuickAdd = placeId => {
     font-size: 12px;
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     color: #8c8c8c;
+}
+
+.coord-name {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+    color: #cfcfcf;
 }
 
 .loop-row {

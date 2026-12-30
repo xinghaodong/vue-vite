@@ -25,7 +25,7 @@ export function planAiRoute(payload) {
  * AI 自然语言对话规划航线（LLM 意图解析 + 规则兜底 + 消歧 + 确定性规划）
  */
 export function chatAiRoute(payload) {
-    return oPost('/route/chat', payload, { timeout: 25000 });
+    return oPost('/route/chat', payload, { timeout: 55000 });
 }
 
 /**
