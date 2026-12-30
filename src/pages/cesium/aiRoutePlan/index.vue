@@ -468,17 +468,25 @@ const initSrOverlay = async () => {
         for (const z of zones) {
             const b = z?.bounds;
             if (!b || !Number.isFinite(b.west) || !Number.isFinite(b.east)) continue;
-            const rect = Cesium.Rectangle.fromDegrees(b.west, b.south, b.east, b.north);
+            // 内缩 1e-7°（约 1cm），防止 exact z18 边界因浮点舍入落到相邻瓦片外 1e-16 rad，
+            // 进而触发 Cesium _createTileImagerySkeletons 内 Rectangle.intersection 返回 undefined 崩溃
+            const eps = 1e-7;
+            const rect = Cesium.Rectangle.fromDegrees(b.west + eps, b.south + eps, b.east - eps, b.north - eps);
             const provider = new Cesium.UrlTemplateImageryProvider({
                 url: `${getSrBaseUrl()}/tiles/{z}/{x}/{y}.jpg`,
                 tilingScheme: new Cesium.WebMercatorTilingScheme(),
                 rectangle: rect,
-                minimumLevel: 19,
-                maximumLevel: 20,
+                minimumLevel: Number(z.minZoom || 19),
+                maximumLevel: Number(z.maxZoom || 19),
                 tileWidth: 256,
                 tileHeight: 256,
             });
-            const layer = v.imageryLayers.addImageryProvider(provider, Math.min(1, v.imageryLayers.length));
+            const layer = new Cesium.ImageryLayer(provider, {
+                // 跳过远景粗地形瓦片（level < 14），避免 Cesium 内部在 minimumLevel=19 时
+                // 因 veryCloseX > z19 瓦片宽度导致 clippedImageryRectangle 为 undefined 崩溃
+                minimumTerrainLevel: 14,
+            });
+            v.imageryLayers.add(layer, Math.min(1, v.imageryLayers.length));
             srLayers.push(layer);
 
             const border = v.entities.add({
@@ -1680,11 +1688,13 @@ onMounted(async () => {
                 maximumLevel: 18,
             }),
         ),
-        terrainProviderPromise: Cesium.CesiumTerrainProvider.fromUrl(`http://${window.location.hostname}:8090/`, {
-            requestVertexNormals: true,
-        }),
     });
     if (!viewer.value) return;
+
+    // 临时切换为 Cesium 官方全球地形（必须在 initCesium 注入 Ion Token 之后再调用）
+    viewer.value.terrainProvider = await Cesium.createWorldTerrainAsync({
+        requestVertexNormals: true,
+    });
 
     viewer.value.imageryLayers.addImageryProvider(
         new Cesium.WebMapTileServiceImageryProvider({
