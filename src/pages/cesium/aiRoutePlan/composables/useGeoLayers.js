@@ -2,6 +2,7 @@ import { ref, reactive } from 'vue';
 import * as Cesium from 'cesium';
 import * as egm96 from 'egm96-universal';
 import { getGeoLayers } from '@/api/aiRoute';
+import { createRoadCanvasImageryProvider } from '../utils/roadCanvasImagery';
 
 const ZONE_COLORS = {
     forbidden: '#E8110D',
@@ -58,21 +59,328 @@ function dedupeCoords(coords) {
 
 const SHARED_LABEL_FONT = '14px "Microsoft YaHei", sans-serif';
 
+/**
+ * 路网渲染方案配置（详情见 ../ROAD_RENDER_MODES.md）
+ * - ground:   方案 A — GroundPolylinePrimitive 贴地阴影体 + 网格分块 + DP 抽稀 + PolylineColorAppearance + 并发闸门(<=2) + AGL 懒加载
+ * - polyline: 方案 B — PolylineGeometry + ArcType.NONE + z+1.5m + depthFailAppearance（保留原方案，未改动）
+ * - raster:   方案 C — 纯前端内存矢量 → 透明 Canvas 瓦片 ImageryProvider（零阴影体、零 Worker、100% 贴地）
+ */
+export const ROAD_RENDER_MODES = {
+    GROUND: 'ground',
+    POLYLINE: 'polyline',
+    RASTER: 'raster',
+};
+
+// 单变量切换默认路网渲染方案：'ground' | 'polyline' | 'raster'
+export const DEFAULT_ROAD_RENDER_MODE = ROAD_RENDER_MODES.RASTER;
+
+/**
+ * 方案 B（polyline）保留原高度 LOD 阈值（椭球高，米）— 保持原有显示行为不变
+ */
+export const ROAD_LOD_CONFIG = {
+    majorShowHeight: 18000,
+    secondaryShowHeight: 8000,
+    secondaryLoadHeight: 9500,
+    minorShowHeight: 4500,
+    minorLoadHeight: 5800,
+    labelsShowHeight: 4800,
+};
+
+/**
+ * 方案 A（ground）专用 LOD 与懒加载预热阈值（AGL 离地高，米）
+ * - 首屏默认 6,200m 椭球高 ≈ 5,400m AGL，确保首屏严格只构建 major 主干道
+ */
+export const GROUND_LOD_CONFIG = {
+    majorShowHeight: 18000,
+    secondaryShowHeight: 4200,
+    secondaryLoadHeight: 4900,
+    minorShowHeight: 2400,
+    minorLoadHeight: 3000,
+    labelsShowHeight: 4500,
+};
+
+// 方案 A：GroundPolylinePrimitive 空间网格分块、抽稀与并发参数
+const GROUND_GRID_DEG = 0.025; // 约 2.2km x 2.8km，恢复 Cesium 原生视锥剔除
+const GROUND_CHUNK_SIZE = 220;
+const GROUND_SIMPLIFY_TOLERANCE_M = 1.5;
+const GROUND_MAX_CONCURRENCY = 2;
+const GROUND_READY_TIMEOUT_MS = 15000;
+const FALLBACK_TERRAIN_HEIGHT_M = 790;
+
+// 方案 B：PolylineGeometry 静态 Z 轴分片参数
+const POLYLINE_CHUNK_SIZE = 500;
+
+const ROAD_TIER_STYLES = {
+    major: { width: 2.6, color: '#6FA8DC', alpha: 0.62, failAlpha: 0.38 },
+    secondary: { width: 1.9, color: '#8EB9E0', alpha: 0.48, failAlpha: 0.28 },
+    minor: { width: 1.4, color: '#ADCBE6', alpha: 0.36, failAlpha: 0.2 },
+};
+
 const nextFrame = () => new Promise(resolve => requestAnimationFrame(() => resolve()));
 const waitStage = (ms = 160) => new Promise(resolve => setTimeout(() => requestAnimationFrame(() => resolve()), ms));
 
 /**
- * 空间图层管理 Hook（零 createGeometry.js Worker + depthFail 不断线 + 分帧渐进加载版）
+ * 等待异步 GroundPolylinePrimitive 构建完成（带超时保护与代次中断）
+ */
+const waitForPrimitiveReady = (prim, isCancelled, timeoutMs = GROUND_READY_TIMEOUT_MS) =>
+    new Promise(resolve => {
+        const start = performance.now();
+        const check = () => {
+            if (isCancelled() || !prim || prim.isDestroyed?.() || prim.ready) {
+                resolve();
+                return;
+            }
+            if (performance.now() - start > timeoutMs) {
+                console.warn('[useGeoLayers] GroundPolylinePrimitive ready timeout, continue queue');
+                resolve();
+                return;
+            }
+            requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+    });
+
+/**
+ * 判断当前 WebGL 环境是否支持 GroundPolylinePrimitive
+ */
+const isGroundPolylineSupported = viewer => {
+    try {
+        if (!viewer || viewer.isDestroyed?.()) return false;
+        return Boolean(Cesium.GroundPolylinePrimitive.isSupported(viewer.scene));
+    } catch {
+        return false;
+    }
+};
+
+/**
+ * 轻度 Douglas-Peucker 共线抽稀（近似米制平面距离，保留首尾点）
+ * 仅用于方案 A GroundPolylineGeometry，减少无意义的碎线段与阴影体三角形
+ */
+function simplifyRoadCoords(coords, toleranceM = GROUND_SIMPLIFY_TOLERANCE_M) {
+    const len = coords.length;
+    if (len <= 2 || toleranceM <= 0) return coords;
+
+    const midLatRad = ((coords[len >> 1][1] || 37.85) * Math.PI) / 180;
+    const mPerDegLat = 111320;
+    const mPerDegLon = 111320 * Math.cos(midLatRad);
+    const tolSq = toleranceM * toleranceM;
+
+    const keep = new Uint8Array(len);
+    keep[0] = 1;
+    keep[len - 1] = 1;
+
+    const stack = [[0, len - 1]];
+    while (stack.length > 0) {
+        const [start, end] = stack.pop();
+        if (end - start <= 1) continue;
+
+        const ax = coords[start][0] * mPerDegLon;
+        const ay = coords[start][1] * mPerDegLat;
+        const bx = coords[end][0] * mPerDegLon;
+        const by = coords[end][1] * mPerDegLat;
+        const abx = bx - ax;
+        const aby = by - ay;
+        const abLenSq = abx * abx + aby * aby;
+
+        let maxDistSq = -1;
+        let maxIdx = -1;
+
+        for (let i = start + 1; i < end; i++) {
+            const px = coords[i][0] * mPerDegLon;
+            const py = coords[i][1] * mPerDegLat;
+            let distSq;
+            if (abLenSq < 1e-6) {
+                const dx = px - ax;
+                const dy = py - ay;
+                distSq = dx * dx + dy * dy;
+            } else {
+                const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / abLenSq));
+                const dx = px - (ax + t * abx);
+                const dy = py - (ay + t * aby);
+                distSq = dx * dx + dy * dy;
+            }
+            if (distSq > maxDistSq) {
+                maxDistSq = distSq;
+                maxIdx = i;
+            }
+        }
+
+        if (maxDistSq > tolSq && maxIdx !== -1) {
+            keep[maxIdx] = 1;
+            stack.push([start, maxIdx], [maxIdx, end]);
+        }
+    }
+
+    const out = [];
+    for (let i = 0; i < len; i++) {
+        if (keep[i]) out.push(coords[i]);
+    }
+    return out.length >= 2 ? out : [coords[0], coords[len - 1]];
+}
+
+/**
+ * 方案 A：按经纬度网格桶分块（每桶超 GROUND_CHUNK_SIZE 再切分），恢复视锥剔除
+ */
+function buildSpatialGroundChunks(coordsList, maxChunkSize = GROUND_CHUNK_SIZE, gridDeg = GROUND_GRID_DEG) {
+    const cells = new Map();
+    for (let i = 0; i < coordsList.length; i++) {
+        const coords = coordsList[i];
+        const mid = coords[coords.length >> 1];
+        const gx = Math.floor(mid[0] / gridDeg);
+        const gy = Math.floor(mid[1] / gridDeg);
+        const key = `${gx}:${gy}`;
+        let list = cells.get(key);
+        if (!list) {
+            list = { gx, gy, items: [] };
+            cells.set(key, list);
+        }
+        list.items.push(coords);
+    }
+
+    const chunks = [];
+    cells.forEach(({ gx, gy, items }) => {
+        const centerLon = (gx + 0.5) * gridDeg;
+        const centerLat = (gy + 0.5) * gridDeg;
+        for (let i = 0; i < items.length; i += maxChunkSize) {
+            chunks.push({
+                coordsList: items.slice(i, i + maxChunkSize),
+                centerLon,
+                centerLat,
+            });
+        }
+    });
+    return chunks;
+}
+
+/**
+ * 方案 A 专用纯色 Appearance（无 Material shader 开销）
+ */
+const createGroundColorStyles = () => {
+    const sharedAppearance = new Cesium.PolylineColorAppearance({
+        translucent: true,
+    });
+    const out = {};
+    Object.entries(ROAD_TIER_STYLES).forEach(([key, cfg]) => {
+        out[key] = {
+            width: cfg.width,
+            appearance: sharedAppearance,
+            colorAttr: Cesium.ColorGeometryInstanceAttribute.fromColor(
+                Cesium.Color.fromCssColorString(cfg.color).withAlpha(cfg.alpha),
+            ),
+        };
+    });
+    return out;
+};
+
+/**
+ * 按路网等级创建颜色 Appearance（方案 B 使用）
+ */
+const createRoadTierAppearances = () => {
+    const out = {};
+    Object.entries(ROAD_TIER_STYLES).forEach(([key, cfg]) => {
+        out[key] = {
+            width: cfg.width,
+            appearance: new Cesium.PolylineMaterialAppearance({
+                translucent: true,
+                material: Cesium.Material.fromType('Color', {
+                    color: Cesium.Color.fromCssColorString(cfg.color).withAlpha(cfg.alpha),
+                }),
+            }),
+            depthFailAppearance: new Cesium.PolylineMaterialAppearance({
+                translucent: true,
+                material: Cesium.Material.fromType('Color', {
+                    color: Cesium.Color.fromCssColorString(cfg.color).withAlpha(cfg.failAlpha),
+                }),
+            }),
+        };
+    });
+    return out;
+};
+
+/**
+ * 构建主干道抽稀路名 LabelCollection（方案 A/B 复用）
+ */
+const buildMajorRoadLabels = (viewer, labelItems) => {
+    const labels = new Cesium.LabelCollection({ scene: viewer.scene });
+    const majorLabelColor = Cesium.Color.fromCssColorString('#C7DDF2').withAlpha(0.82);
+    const majorDistCond = new Cesium.DistanceDisplayCondition(0, ROAD_LOD_CONFIG.labelsShowHeight);
+    labelItems.forEach(({ lon, lat, z, text }) => {
+        labels.add({
+            position: Cesium.Cartesian3.fromDegrees(lon, lat, z + 5.0),
+            text,
+            font: SHARED_LABEL_FONT,
+            scale: 0.88,
+            fillColor: majorLabelColor,
+            outlineColor: Cesium.Color.BLACK,
+            outlineWidth: 2,
+            style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+            verticalOrigin: Cesium.VerticalOrigin.CENTER,
+            distanceDisplayCondition: majorDistCond,
+            disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        });
+    });
+    return labels;
+};
+
+/**
+ * 将路网 GeoJSON 按 major / secondary / minor 分类并抽出主干道去重路名
+ */
+const categorizeRoadFeatures = features => {
+    const buckets = { major: [], secondary: [], minor: [] };
+    const majorLabels = [];
+    const placedRoadLabels = new Map();
+    const MIN_LABEL_SPACING_DEG = 0.015;
+
+    features.forEach(feat => {
+        const rawCoords = feat.geometry?.coordinates;
+        if (!Array.isArray(rawCoords) || rawCoords.length < 2) return;
+        const coords = dedupeCoords(rawCoords);
+        if (coords.length < 2) return;
+
+        const props = feat.properties || {};
+        const tierKey = ['motorway', 'trunk', 'primary'].includes(props.road_class)
+            ? 'major'
+            : props.road_class === 'secondary'
+              ? 'secondary'
+              : 'minor';
+        buckets[tierKey].push(coords);
+
+        if (tierKey !== 'major') return;
+        const roadName = String(props.name_zh || props.name || '').trim();
+        if (!roadName) return;
+
+        const mid = coords[Math.floor(coords.length / 2)];
+        const prevList = placedRoadLabels.get(roadName) || [];
+        if (prevList.some(p => Math.hypot(p.lon - mid[0], p.lat - mid[1]) < MIN_LABEL_SPACING_DEG)) {
+            return;
+        }
+        prevList.push({ lon: mid[0], lat: mid[1] });
+        placedRoadLabels.set(roadName, prevList);
+        majorLabels.push({ lon: mid[0], lat: mid[1], z: mid[2], text: roadName });
+    });
+
+    return { buckets, majorLabels };
+};
+
+/**
+ * 空间图层管理 Hook（支持方案 A/B/C 单变量无缝切换）
  * - 禁飞区 (no_fly_zones): 合批 Primitive (asynchronous: false) + PolylineCollection 顶框 + LabelCollection
  * - 障碍物 (obstacles):    合批 Primitive (asynchronous: false) + 描边 Primitive + 精简短标签 (共享字形图集)
- * - 路网 (roads):          分批 Primitive (PolylineGeometry + ArcType.NONE + depthFailAppearance) + 主干道抽稀路名
- *                          保留全局 depthTestAgainstTerrain: true，被地形/假山包遮挡的小段不截断而是无缝略淡透出
+ * - 路网 (roads):
+ *     * 方案 C (raster, 默认): 纯前端内存矢量 → 透明 Canvas 瓦片 ImageryProvider（零阴影体、零 Worker、100% 贴地）
+ *     * 方案 A (ground):       GroundPolylinePrimitive + groundPrimitives + 网格分块 + DP 抽稀 + AGL 懒加载
+ *     * 方案 B (polyline):     PolylineGeometry + ArcType.NONE + z+1.5m + depthFailAppearance (保留方案)
  * - 地标 (places):         轻量 PointPrimitiveCollection + LabelCollection
  */
-export function useGeoLayers(viewerRef) {
+export function useGeoLayers(viewerRef, options = {}) {
     const loading = ref(false);
     const hasSimulated = ref(false);
     const dataVersion = ref('');
+    const roadRenderMode = ref(
+        Object.values(ROAD_RENDER_MODES).includes(options.roadRenderMode)
+            ? options.roadRenderMode
+            : DEFAULT_ROAD_RENDER_MODE,
+    );
     const stats = reactive({
         no_fly_zones: 0,
         obstacles: 0,
@@ -86,8 +394,25 @@ export function useGeoLayers(viewerRef) {
         places: true,
     });
 
-    // 加载代次令牌，用于中断过期/已卸载的分帧挂载任务
+    // 加载代次令牌与路网单独代次令牌，用于中断过期/已卸载的分帧与异步队列任务
     let loadToken = 0;
+    let roadRenderToken = 0;
+
+    // 缓存原始路网数据，方便运行时切换方案 A/B 时零网络请求即时重绘
+    let cachedRoadFeatures = [];
+
+    // 方案 A：各等级懒加载状态（idle | loading | loaded）与缓存的分级坐标
+    let groundTierBuckets = { major: [], secondary: [], minor: [] };
+    let groundTierState = { major: 'idle', secondary: 'idle', minor: 'idle' };
+    let groundColorStyles = null;
+    const groundQueue = [];
+    const groundRoadPrims = []; // 挂在 viewer.scene.groundPrimitives 下，独立清理
+    let groundInFlight = 0;
+    let groundQueueRunning = false;
+
+    // 方案 C：纯前端 Canvas 瓦片影像图层
+    let roadImageryLayer = null;
+    let roadImageryProvider = null;
 
     // 按图层分组存储所有 Primitive，统一显隐与销毁
     const layerGroups = {
@@ -106,22 +431,220 @@ export function useGeoLayers(viewerRef) {
     };
     let removeCameraChanged = null;
 
-    const getRoadLodFlags = () => {
+    // 方案 B 使用椭球高（保持原有阈值行为不变）
+    const requestRender = () => {
         const viewer = viewerRef.value;
-        if (!visibility.roads || !viewer || viewer.isDestroyed?.()) {
+        if (viewer && !viewer.isDestroyed?.()) {
+            viewer.scene.requestRender?.();
+        }
+    };
+
+    const getCameraHeight = () => {
+        const viewer = viewerRef.value;
+        if (!viewer || viewer.isDestroyed?.()) return 6000;
+        return viewer.camera.positionCartographic?.height ?? 6000;
+    };
+
+    // 方案 A / 离地高度口径：与底部状态栏 AGL 保持一致
+    const getCameraHeightAgl = () => {
+        const viewer = viewerRef.value;
+        if (!viewer || viewer.isDestroyed?.()) return 5400;
+        const camCarto = viewer.camera.positionCartographic;
+        if (!camCarto) return 5400;
+        const terrainH = viewer.scene.globe.getHeight(camCarto);
+        if (terrainH !== undefined && terrainH !== null) {
+            return Math.max(0, camCarto.height - terrainH);
+        }
+        return Math.max(0, camCarto.height - FALLBACK_TERRAIN_HEIGHT_M);
+    };
+
+    const getRoadLodFlags = () => {
+        if (!visibility.roads || !viewerRef.value || viewerRef.value.isDestroyed?.()) {
             return { major: false, secondary: false, minor: false, labels: false };
         }
-        const h = viewer.camera.positionCartographic?.height ?? 6000;
-        // >18km 隐藏全部路网；8~18km 仅主干道；4.5~8km 主+次干道；<4.5km 全部路网
+        if (roadRenderMode.value === ROAD_RENDER_MODES.GROUND) {
+            const hAgl = getCameraHeightAgl();
+            return {
+                major: hAgl <= GROUND_LOD_CONFIG.majorShowHeight,
+                secondary: hAgl <= GROUND_LOD_CONFIG.secondaryShowHeight,
+                minor: hAgl <= GROUND_LOD_CONFIG.minorShowHeight,
+                labels: hAgl <= GROUND_LOD_CONFIG.labelsShowHeight,
+            };
+        }
+        const h = getCameraHeight();
         return {
-            major: h <= 18000,
-            secondary: h <= 8000,
-            minor: h <= 4500,
-            labels: h <= 4800,
+            major: h <= ROAD_LOD_CONFIG.majorShowHeight,
+            secondary: h <= ROAD_LOD_CONFIG.secondaryShowHeight,
+            minor: h <= ROAD_LOD_CONFIG.minorShowHeight,
+            labels: h <= ROAD_LOD_CONFIG.labelsShowHeight,
         };
     };
 
+    const resetGroundLazyState = () => {
+        groundQueue.length = 0;
+        groundInFlight = 0;
+        groundQueueRunning = false;
+        groundTierBuckets = { major: [], secondary: [], minor: [] };
+        groundTierState = { major: 'idle', secondary: 'idle', minor: 'idle' };
+    };
+
+    const removeRoadImagery = () => {
+        const viewer = viewerRef.value;
+        if (roadImageryLayer) {
+            if (viewer && !viewer.isDestroyed?.()) {
+                viewer.imageryLayers.remove(roadImageryLayer, true);
+            }
+            roadImageryLayer = null;
+        }
+        if (roadImageryProvider) {
+            roadImageryProvider.clearCache?.();
+            roadImageryProvider = null;
+        }
+    };
+
+    /**
+     * 方案 A 并发闸门调度器：严格限制同一时刻最多 GROUND_MAX_CONCURRENCY 个异步 GroundPolylinePrimitive 构建中
+     * 按距当前相机近→远排序，优先渲染视野中心网格块
+     */
+    const sortGroundQueueByCamera = () => {
+        const viewer = viewerRef.value;
+        if (!viewer || viewer.isDestroyed?.() || groundQueue.length <= 1) return;
+        const camCarto = viewer.camera.positionCartographic;
+        if (!camCarto) return;
+        const camLon = Cesium.Math.toDegrees(camCarto.longitude);
+        const camLat = Cesium.Math.toDegrees(camCarto.latitude);
+        groundQueue.sort((a, b) => {
+            const da = Math.hypot(a.centerLon - camLon, a.centerLat - camLat);
+            const db = Math.hypot(b.centerLon - camLon, b.centerLat - camLat);
+            return da - db;
+        });
+    };
+
+    const pumpGroundQueue = activeToken => {
+        sortGroundQueueByCamera();
+        if (groundQueueRunning) return;
+        groundQueueRunning = true;
+
+        const isCancelled = () =>
+            activeToken !== roadRenderToken ||
+            roadRenderMode.value !== ROAD_RENDER_MODES.GROUND ||
+            !viewerRef.value ||
+            viewerRef.value.isDestroyed?.();
+
+        const scheduleNext = () => {
+            if (isCancelled()) {
+                groundQueue.length = 0;
+                groundInFlight = 0;
+                groundQueueRunning = false;
+                return;
+            }
+
+            while (groundInFlight < GROUND_MAX_CONCURRENCY && groundQueue.length > 0) {
+                const job = groundQueue.shift();
+                const viewer = viewerRef.value;
+                if (!viewer || viewer.isDestroyed?.()) break;
+
+                const instances = job.coordsList.map(coords => {
+                    const simplified = simplifyRoadCoords(coords);
+                    const positions = simplified.map(([lon, lat]) => Cesium.Cartesian3.fromDegrees(lon, lat, 0));
+                    return new Cesium.GeometryInstance({
+                        geometry: new Cesium.GroundPolylineGeometry({
+                            positions,
+                            width: job.style.width,
+                            arcType: Cesium.ArcType.GEODESIC,
+                        }),
+                        attributes: {
+                            color: job.style.colorAttr,
+                        },
+                    });
+                });
+
+                const prim = new Cesium.GroundPolylinePrimitive({
+                    geometryInstances: instances,
+                    appearance: job.style.appearance,
+                    classificationType: Cesium.ClassificationType.TERRAIN,
+                    asynchronous: true,
+                    allowPicking: false,
+                    releaseGeometryInstances: true,
+                });
+
+                prim.show = Boolean(getRoadLodFlags()[job.tierKey]);
+                viewer.scene.groundPrimitives.add(prim);
+                groundRoadPrims.push(prim);
+                roadTierPrims[job.tierKey].push(prim);
+
+                groundInFlight++;
+                waitForPrimitiveReady(prim, isCancelled).then(async () => {
+                    if (isCancelled()) return;
+                    groundInFlight = Math.max(0, groundInFlight - 1);
+                    if (job.onChunkDone) job.onChunkDone();
+                    requestRender();
+                    // 每完成一批隔一帧再放下一批，平滑 GPU Buffer 上传尖峰
+                    await nextFrame();
+                    scheduleNext();
+                });
+            }
+
+            if (groundQueue.length === 0 && groundInFlight === 0) {
+                groundQueueRunning = false;
+            }
+        };
+
+        scheduleNext();
+    };
+
+    /**
+     * 方案 A：按等级懒加载入队（major 首屏即建，secondary/minor 按 AGL 拉近预热时触发）
+     */
+    const enqueueGroundTier = (tierKey, activeToken) => {
+        if (groundTierState[tierKey] !== 'idle') return;
+        const coordsList = groundTierBuckets[tierKey];
+        if (!coordsList || coordsList.length === 0) {
+            groundTierState[tierKey] = 'loaded';
+            return;
+        }
+        groundTierState[tierKey] = 'loading';
+        if (!groundColorStyles) {
+            groundColorStyles = createGroundColorStyles();
+        }
+        const style = groundColorStyles[tierKey];
+        const chunks = buildSpatialGroundChunks(coordsList);
+        let doneChunks = 0;
+
+        chunks.forEach(chunk => {
+            groundQueue.push({
+                tierKey,
+                style,
+                coordsList: chunk.coordsList,
+                centerLon: chunk.centerLon,
+                centerLat: chunk.centerLat,
+                onChunkDone: () => {
+                    doneChunks++;
+                    if (doneChunks >= chunks.length) {
+                        groundTierState[tierKey] = 'loaded';
+                    }
+                },
+            });
+        });
+        pumpGroundQueue(activeToken);
+    };
+
+    const maybeTriggerGroundLazyTiers = () => {
+        if (roadRenderMode.value !== ROAD_RENDER_MODES.GROUND || !visibility.roads) return;
+        if (!cachedRoadFeatures.length) return;
+        const hAgl = getCameraHeightAgl();
+        if (hAgl <= GROUND_LOD_CONFIG.secondaryLoadHeight && groundTierState.secondary === 'idle') {
+            enqueueGroundTier('secondary', roadRenderToken);
+        }
+        if (hAgl <= GROUND_LOD_CONFIG.minorLoadHeight && groundTierState.minor === 'idle') {
+            enqueueGroundTier('minor', roadRenderToken);
+        }
+    };
+
     const applyRoadLod = () => {
+        if (roadImageryLayer) {
+            roadImageryLayer.show = Boolean(visibility.roads);
+        }
         const flags = getRoadLodFlags();
         Object.keys(roadTierPrims).forEach(key => {
             const show = Boolean(flags[key]);
@@ -129,6 +652,8 @@ export function useGeoLayers(viewerRef) {
                 if (prim) prim.show = show;
             });
         });
+        maybeTriggerGroundLazyTiers();
+        requestRender();
     };
 
     const ensureRoadLodListener = () => {
@@ -156,6 +681,15 @@ export function useGeoLayers(viewerRef) {
         });
         list.length = 0;
         if (name === 'roads') {
+            roadRenderToken++;
+            resetGroundLazyState();
+            removeRoadImagery();
+            groundRoadPrims.forEach(prim => {
+                if (viewer && !viewer.isDestroyed?.()) {
+                    viewer.scene.groundPrimitives.remove(prim);
+                }
+            });
+            groundRoadPrims.length = 0;
             Object.keys(roadTierPrims).forEach(k => {
                 roadTierPrims[k].length = 0;
             });
@@ -181,6 +715,7 @@ export function useGeoLayers(viewerRef) {
         list.forEach(prim => {
             prim.show = visible;
         });
+        requestRender();
     };
 
     const clearAllLayers = () => {
@@ -304,6 +839,7 @@ export function useGeoLayers(viewerRef) {
         }
         addToGroup('no_fly_zones', rimLines);
         addToGroup('no_fly_zones', labels);
+        requestRender();
     };
 
     const renderObstacles = features => {
@@ -482,138 +1018,82 @@ export function useGeoLayers(viewerRef) {
             );
         }
         addToGroup('obstacles', labels);
+        requestRender();
     };
 
-    const renderRoadsProgressive = async (features, token) => {
+    /**
+     * 方案 A（ground）：GroundPolylinePrimitive + TERRAIN 贴地 + 并发闸门(<=2) + secondary/minor 懒加载
+     */
+    const renderRoadsGround = (features, parentToken) => {
+        const viewer = viewerRef.value;
+        if (!viewer || viewer.isDestroyed?.()) return;
+        if (!isGroundPolylineSupported(viewer)) {
+            console.warn('[useGeoLayers] 当前环境不支持 GroundPolylinePrimitive，自动降级为方案 B (polyline)');
+            roadRenderMode.value = ROAD_RENDER_MODES.POLYLINE;
+            return renderRoadsPolyline(features, parentToken);
+        }
+
+        removeGroup('roads');
+        const activeToken = roadRenderToken;
+        stats.roads = features.length;
+
+        const { buckets, majorLabels } = categorizeRoadFeatures(features);
+        groundTierBuckets = buckets;
+        groundTierState = { major: 'idle', secondary: 'idle', minor: 'idle' };
+
+        const labels = buildMajorRoadLabels(viewer, majorLabels);
+        labels.show = Boolean(getRoadLodFlags().labels);
+        viewer.scene.primitives.add(labels);
+        layerGroups.roads.push(labels);
+        roadTierPrims.labels.push(labels);
+
+        ensureRoadLodListener();
+        // 首屏立即构建主干道；secondary / minor 由相机拉近到预热阈值时按需懒加载
+        enqueueGroundTier('major', activeToken);
+        maybeTriggerGroundLazyTiers();
+        requestRender();
+    };
+
+    /**
+     * 方案 B（polyline）：保留的原方案 — PolylineGeometry + ArcType.NONE + z+1.5m + depthFailAppearance
+     */
+    const renderRoadsPolyline = async (features, parentToken) => {
         const viewer = viewerRef.value;
         if (!viewer || viewer.isDestroyed?.()) return;
         removeGroup('roads');
+        const activeToken = roadRenderToken;
         stats.roads = features.length;
 
-        const tiers = {
-            major: {
-                width: 2.6,
-                instances: [],
-                appearance: new Cesium.PolylineMaterialAppearance({
-                    translucent: true,
-                    material: Cesium.Material.fromType('Color', {
-                        color: Cesium.Color.fromCssColorString('#6FA8DC').withAlpha(0.62),
-                    }),
-                }),
-                depthFailAppearance: new Cesium.PolylineMaterialAppearance({
-                    translucent: true,
-                    material: Cesium.Material.fromType('Color', {
-                        color: Cesium.Color.fromCssColorString('#6FA8DC').withAlpha(0.38),
-                    }),
-                }),
-            },
-            secondary: {
-                width: 1.9,
-                instances: [],
-                appearance: new Cesium.PolylineMaterialAppearance({
-                    translucent: true,
-                    material: Cesium.Material.fromType('Color', {
-                        color: Cesium.Color.fromCssColorString('#8EB9E0').withAlpha(0.48),
-                    }),
-                }),
-                depthFailAppearance: new Cesium.PolylineMaterialAppearance({
-                    translucent: true,
-                    material: Cesium.Material.fromType('Color', {
-                        color: Cesium.Color.fromCssColorString('#8EB9E0').withAlpha(0.28),
-                    }),
-                }),
-            },
-            minor: {
-                width: 1.4,
-                instances: [],
-                appearance: new Cesium.PolylineMaterialAppearance({
-                    translucent: true,
-                    material: Cesium.Material.fromType('Color', {
-                        color: Cesium.Color.fromCssColorString('#ADCBE6').withAlpha(0.36),
-                    }),
-                }),
-                depthFailAppearance: new Cesium.PolylineMaterialAppearance({
-                    translucent: true,
-                    material: Cesium.Material.fromType('Color', {
-                        color: Cesium.Color.fromCssColorString('#ADCBE6').withAlpha(0.2),
-                    }),
-                }),
-            },
-        };
+        const tierStyles = createRoadTierAppearances();
+        const { buckets, majorLabels } = categorizeRoadFeatures(features);
 
-        const labels = new Cesium.LabelCollection({ scene: viewer.scene });
-        const majorLabelColor = Cesium.Color.fromCssColorString('#C7DDF2').withAlpha(0.82);
-        const majorDistCond = new Cesium.DistanceDisplayCondition(0, 4800);
-        const placedRoadLabels = new Map();
-        const MIN_LABEL_SPACING_DEG = 0.015;
+        const isCancelled = () =>
+            parentToken !== loadToken ||
+            activeToken !== roadRenderToken ||
+            !viewerRef.value ||
+            viewerRef.value.isDestroyed?.();
 
-        // 1. 整理各等级几何实例（ArcType.NONE 跳过多余大圆弧细分，顶点已由 DEM 20m 自适应加密）
-        features.forEach(feat => {
-            const rawCoords = feat.geometry?.coordinates;
-            if (!Array.isArray(rawCoords) || rawCoords.length < 2) return;
-            const coords = dedupeCoords(rawCoords);
-            if (coords.length < 2) return;
-
-            const props = feat.properties || {};
-            const tierKey = ['motorway', 'trunk', 'primary'].includes(props.road_class)
-                ? 'major'
-                : props.road_class === 'secondary'
-                  ? 'secondary'
-                  : 'minor';
-            const tier = tiers[tierKey];
-            const positions = coords.map(([lon, lat, z]) => Cesium.Cartesian3.fromDegrees(lon, lat, z + 1.5));
-
-            tier.instances.push(
-                new Cesium.GeometryInstance({
-                    geometry: new Cesium.PolylineGeometry({
-                        positions,
-                        width: tier.width,
-                        arcType: Cesium.ArcType.NONE,
-                        vertexFormat: Cesium.PolylineMaterialAppearance.VERTEX_FORMAT,
-                    }),
-                }),
-            );
-
-            // 仅给主干道打路名，大幅压缩首屏中文字形 SDF 生成量
-            if (tierKey !== 'major') return;
-            const roadName = String(props.name_zh || props.name || '').trim();
-            if (!roadName) return;
-
-            const mid = coords[Math.floor(coords.length / 2)];
-            const prevList = placedRoadLabels.get(roadName) || [];
-            if (prevList.some(p => Math.hypot(p.lon - mid[0], p.lat - mid[1]) < MIN_LABEL_SPACING_DEG)) {
-                return;
-            }
-            prevList.push({ lon: mid[0], lat: mid[1] });
-            placedRoadLabels.set(roadName, prevList);
-
-            labels.add({
-                position: Cesium.Cartesian3.fromDegrees(mid[0], mid[1], mid[2] + 5.0),
-                text: roadName,
-                font: SHARED_LABEL_FONT,
-                scale: 0.88,
-                fillColor: majorLabelColor,
-                outlineColor: Cesium.Color.BLACK,
-                outlineWidth: 2,
-                style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-                verticalOrigin: Cesium.VerticalOrigin.CENTER,
-                distanceDisplayCondition: majorDistCond,
-                disableDepthTestDistance: Number.POSITIVE_INFINITY,
-            });
-        });
-
-        // 2. 按 主干道 -> 次干道 -> 支路 分片错帧同步构建 Primitive（零 createGeometry.js Worker、主线程不卡死）
         ensureRoadLodListener();
-        const CHUNK_SIZE = 500;
         for (const tierKey of ['major', 'secondary', 'minor']) {
-            const tier = tiers[tierKey];
-            for (let i = 0; i < tier.instances.length; i += CHUNK_SIZE) {
-                if (token !== loadToken || !viewerRef.value || viewerRef.value.isDestroyed?.()) return;
-                const slice = tier.instances.slice(i, i + CHUNK_SIZE);
+            const style = tierStyles[tierKey];
+            const coordsList = buckets[tierKey];
+            for (let i = 0; i < coordsList.length; i += POLYLINE_CHUNK_SIZE) {
+                if (isCancelled()) return;
+                const slice = coordsList.slice(i, i + POLYLINE_CHUNK_SIZE).map(coords => {
+                    const positions = coords.map(([lon, lat, z]) => Cesium.Cartesian3.fromDegrees(lon, lat, z + 1.5));
+                    return new Cesium.GeometryInstance({
+                        geometry: new Cesium.PolylineGeometry({
+                            positions,
+                            width: style.width,
+                            arcType: Cesium.ArcType.NONE,
+                            vertexFormat: Cesium.PolylineMaterialAppearance.VERTEX_FORMAT,
+                        }),
+                    });
+                });
                 const prim = new Cesium.Primitive({
                     geometryInstances: slice,
-                    appearance: tier.appearance,
-                    depthFailAppearance: tier.depthFailAppearance,
+                    appearance: style.appearance,
+                    depthFailAppearance: style.depthFailAppearance,
                     asynchronous: false,
                     allowPicking: false,
                     releaseGeometryInstances: true,
@@ -622,17 +1102,83 @@ export function useGeoLayers(viewerRef) {
                 viewerRef.value.scene.primitives.add(prim);
                 layerGroups.roads.push(prim);
                 roadTierPrims[tierKey].push(prim);
+                requestRender();
                 await nextFrame();
             }
         }
 
-        if (token !== loadToken || !viewerRef.value || viewerRef.value.isDestroyed?.()) return;
+        if (isCancelled()) return;
+        const labels = buildMajorRoadLabels(viewerRef.value, majorLabels);
         labels.show = Boolean(getRoadLodFlags().labels);
         viewerRef.value.scene.primitives.add(labels);
         layerGroups.roads.push(labels);
         roadTierPrims.labels.push(labels);
         applyRoadLod();
     };
+
+    /**
+     * 方案 C（raster）：纯前端内存矢量 → 透明 Canvas 瓦片 ImageryProvider
+     * - 插入在天地图 img_w 之上、cia_w 地名注记之下
+     * - 零 Worker、零阴影体、零 Overdraw、100% 严格贴合任意地形 LOD
+     */
+    const renderRoadsRaster = features => {
+        const viewer = viewerRef.value;
+        if (!viewer || viewer.isDestroyed?.()) return;
+        removeGroup('roads');
+        stats.roads = features.length;
+
+        const { buckets, majorLabels } = categorizeRoadFeatures(features);
+        roadImageryProvider = createRoadCanvasImageryProvider(buckets, ROAD_TIER_STYLES);
+
+        // img_w 在 index 0，cia_w 通常在 index 1；插到 index 1 保证路网贴在地表且不压住天地图地名注记
+        const insertIndex = Math.min(1, viewer.imageryLayers.length);
+        roadImageryLayer = viewer.imageryLayers.addImageryProvider(roadImageryProvider, insertIndex);
+        roadImageryLayer.show = Boolean(visibility.roads);
+
+        ensureRoadLodListener();
+        const labels = buildMajorRoadLabels(viewer, majorLabels);
+        labels.show = Boolean(getRoadLodFlags().labels);
+        viewer.scene.primitives.add(labels);
+        layerGroups.roads.push(labels);
+        roadTierPrims.labels.push(labels);
+        applyRoadLod();
+    };
+
+    /**
+     * 按当前 roadRenderMode 分发路网渲染
+     */
+    const renderRoadsByMode = async (features, parentToken) => {
+        if (roadRenderMode.value === ROAD_RENDER_MODES.POLYLINE) {
+            await renderRoadsPolyline(features, parentToken);
+            return;
+        }
+        if (roadRenderMode.value === ROAD_RENDER_MODES.RASTER) {
+            renderRoadsRaster(features);
+            return;
+        }
+        renderRoadsGround(features, parentToken);
+    };
+
+    /**
+     * 运行时零网络请求切换路网渲染方案（供代码/控制台/后续 UI 开关调用）
+     */
+    const setRoadRenderMode = async mode => {
+        if (!Object.values(ROAD_RENDER_MODES).includes(mode)) {
+            console.warn(`[useGeoLayers] 未知路网渲染模式: ${mode}，可选值:`, Object.values(ROAD_RENDER_MODES));
+            return roadRenderMode.value;
+        }
+        roadRenderMode.value = mode;
+        if (viewerRef.value && !viewerRef.value.isDestroyed?.() && cachedRoadFeatures.length > 0) {
+            await renderRoadsByMode(cachedRoadFeatures, loadToken);
+        }
+        console.info(`[useGeoLayers] 路网渲染模式已切换为: ${roadRenderMode.value}`);
+        return roadRenderMode.value;
+    };
+
+    // 挂载调试切换入口，方便在控制台直接对比 ground / polyline 效果与 FPS
+    if (typeof window !== 'undefined') {
+        window.__setRoadRenderMode = setRoadRenderMode;
+    }
 
     const renderPlaces = features => {
         const viewer = viewerRef.value;
@@ -685,6 +1231,7 @@ export function useGeoLayers(viewerRef) {
 
         addToGroup('places', points);
         addToGroup('places', labels);
+        requestRender();
     };
 
     const loadLayers = async () => {
@@ -699,6 +1246,8 @@ export function useGeoLayers(viewerRef) {
             dataVersion.value = payload?.dataVersion || '';
 
             const layers = payload?.layers || {};
+            cachedRoadFeatures = layers.roads?.features || [];
+
             // 渐进分帧挂载（轻 -> 重）：禁飞区 -> 地标 -> 障碍物 -> 分片路网，留出喘息间隔避免首屏抢帧
             renderNoFlyZones(layers.no_fly_zones?.features || []);
             await waitStage(180);
@@ -712,7 +1261,7 @@ export function useGeoLayers(viewerRef) {
             await waitStage(220);
             if (token !== loadToken || !viewerRef.value || viewerRef.value.isDestroyed?.()) return;
 
-            await renderRoadsProgressive(layers.roads?.features || [], token);
+            await renderRoadsByMode(cachedRoadFeatures, token);
         } finally {
             if (token === loadToken) {
                 loading.value = false;
@@ -721,6 +1270,10 @@ export function useGeoLayers(viewerRef) {
     };
 
     const destroyLayers = () => {
+        if (typeof window !== 'undefined' && window.__setRoadRenderMode === setRoadRenderMode) {
+            delete window.__setRoadRenderMode;
+        }
+        cachedRoadFeatures = [];
         detachRoadLodListener();
         clearAllLayers();
     };
@@ -731,8 +1284,10 @@ export function useGeoLayers(viewerRef) {
         dataVersion,
         stats,
         visibility,
+        roadRenderMode,
         loadLayers,
         setLayerVisible,
+        setRoadRenderMode,
         clearAllLayers,
         destroyLayers,
     };

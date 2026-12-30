@@ -1,24 +1,21 @@
 <template>
     <div class="chat-pane">
-        <div ref="scrollRef" class="chat-stream">
-            <!-- 空状态（对标 Gemini 极简暗色风） -->
+        <!-- Muse 同款顶部居中悬浮小熊（无笨重横栏，消息自然从背后滚过） -->
+        <div v-if="messages.length > 0" class="muse-float-head">
+            <AiBearAvatar :mood="bearMood" :look="bearLook" :size="74" />
+            <div class="muse-pill" :class="`is-${bearMood}`">{{ musePillText }}</div>
+        </div>
+
+        <div ref="scrollRef" class="chat-stream" :class="{ 'has-muse-head': messages.length > 0 }">
+            <!-- 空状态：大圆熊居中欢迎 -->
             <div v-if="messages.length === 0" class="chat-empty">
                 <div class="empty-hero">
-                    <svg viewBox="0 0 28 28" class="spark-icon" aria-hidden="true">
-                        <defs>
-                            <linearGradient id="geminiSparkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                                <stop offset="0%" stop-color="#4285f4" />
-                                <stop offset="35%" stop-color="#2dd4bf" />
-                                <stop offset="70%" stop-color="#9b72cb" />
-                                <stop offset="100%" stop-color="#f59e0b" />
-                            </linearGradient>
-                        </defs>
-                        <path
-                            d="M14 1.8C14.9 9.1 18.9 13.1 26.2 14C18.9 14.9 14.9 18.9 14 26.2C13.1 18.9 9.1 14.9 1.8 14C9.1 13.1 13.1 9.1 14 1.8Z"
-                            fill="url(#geminiSparkGrad)"
-                        />
-                    </svg>
+                    <div class="empty-bear-wrap">
+                        <AiBearAvatar :mood="bearMood" :look="bearLook" :size="128" />
+                        <div class="empty-muse-pill" :class="`is-${bearMood}`">{{ musePillText }}</div>
+                    </div>
                     <div class="empty-title">需要我规划什么航线？</div>
+                    <div class="empty-sub">{{ bearStatusText }}</div>
                 </div>
 
                 <div class="preset-list">
@@ -110,8 +107,8 @@
                 <div v-else class="ai-block">
                     <div class="ai-text">{{ msg.content }}</div>
 
-                    <div v-if="msg.intentSource || msg.status === 'error'" class="ai-meta-line">
-                        <span v-if="msg.intentSource" class="micro-tag">
+                    <div v-if="(msg.intentSource && msg.status !== 'chat') || msg.status === 'error'" class="ai-meta-line">
+                        <span v-if="msg.intentSource && msg.status !== 'chat'" class="micro-tag">
                             {{ msg.intentSource === 'llm' ? 'LLM' : '规则' }}
                         </span>
                         <span v-if="msg.status === 'need_info'" class="micro-tag is-info">待补充</span>
@@ -198,7 +195,7 @@
 
         <!-- 底部极简圆角胶囊输入器（无原生滚动条、无刺眼蓝框） -->
         <div class="composer-wrap">
-            <div class="composer-pill">
+            <div class="composer-pill" @click="focusComposer">
                 <textarea
                     ref="inputRef"
                     v-model="draft"
@@ -215,7 +212,7 @@
                         type="button"
                         class="clear-btn"
                         :disabled="loading"
-                        @click="$emit('reset')"
+                        @click="handleReset"
                     >
                         清空
                     </button>
@@ -246,7 +243,8 @@
 </template>
 
 <script setup>
-import { ref, reactive, watch, nextTick } from 'vue';
+import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue';
+import AiBearAvatar from './AiBearAvatar.vue';
 
 const props = defineProps({
     messages: { type: Array, default: () => [] },
@@ -259,12 +257,64 @@ const draft = ref('');
 const scrollRef = ref(null);
 const inputRef = ref(null);
 const localSelections = reactive({});
+const flashMood = ref('');
+let flashTimer = null;
+
+const setFlashMood = (mood, ms = 2400) => {
+    clearTimeout(flashTimer);
+    flashMood.value = mood;
+    flashTimer = setTimeout(() => {
+        flashMood.value = '';
+    }, ms);
+};
+
+const bearLook = computed(() => {
+    const len = draft.value.length;
+    if (len === 0) return 50;
+    return Math.min(92, 12 + len * 2.8);
+});
+
+const bearMood = computed(() => {
+    if (props.loading) return 'thinking';
+    if (flashMood.value) return flashMood.value;
+    if (draft.value.trim().length > 0) return 'typing';
+    return 'idle';
+});
+
+const bearStatusText = computed(() => {
+    if (bearMood.value === 'thinking') return '正在解析意图并校验航线…';
+    if (bearMood.value === 'typing') return '正在认真听你的指令…';
+    if (bearMood.value === 'success') return '航线已生成且校验通过！';
+    if (bearMood.value === 'fail') return '有点小状况，换个说法试试~';
+    if (bearMood.value === 'shy') return '已准备好重新出发~';
+    return props.messages.length === 0 ? '点我互动 · 说一句话就能规划航线' : '随时可以改高度、速度或加巡检点';
+});
+
+const musePillText = computed(() => {
+    if (bearMood.value === 'thinking') return '算路中…';
+    if (bearMood.value === 'typing') return '听你说';
+    if (bearMood.value === 'success') return '搞定 ✓';
+    if (bearMood.value === 'fail') return '再试试';
+    if (bearMood.value === 'shy') return '害羞了';
+    return '航线助手';
+});
+
+const handleReset = () => {
+    setFlashMood('shy', 1100);
+    emit('reset');
+};
+
+const focusComposer = event => {
+    if (props.loading) return;
+    if (event?.target?.closest?.('button')) return;
+    inputRef.value?.focus();
+};
 
 const presets = [
     '从迎泽公园南门广场起飞到太原市第四十八中南校区，120m 10m/s',
     '从迎泽公园南门广场起飞巡检五一广场和太原市第三十九中学校，120m',
     '从迎泽公园南门广场起飞沿迎泽大街去太原站西广场，120m',
-    '从长风桥东广场起飞沿晋祠路去太原南站，120m 12m/s',
+    '从长风桥东广场起飞学府街去太原南站，120m 12m/s',
     '去山西财经大学和晋阳街',
 ];
 
@@ -334,7 +384,29 @@ const submit = () => {
 };
 
 watch(
-    () => [props.messages.length, props.loading],
+    () => props.messages.length,
+    async (newLen, oldLen) => {
+        if (newLen > oldLen) {
+            const last = props.messages[newLen - 1];
+            if (last?.role === 'assistant') {
+                if (last.routeSummary?.passed) {
+                    setFlashMood('success', 2600);
+                } else if (last.status === 'error' || last.routeSummary?.passed === false) {
+                    setFlashMood('fail', 2400);
+                } else if (last.status === 'chat') {
+                    setFlashMood('shy', 950);
+                }
+            }
+        }
+        await nextTick();
+        if (scrollRef.value) {
+            scrollRef.value.scrollTop = scrollRef.value.scrollHeight;
+        }
+    },
+);
+
+watch(
+    () => props.loading,
     async () => {
         await nextTick();
         if (scrollRef.value) {
@@ -342,10 +414,15 @@ watch(
         }
     },
 );
+
+onBeforeUnmount(() => {
+    clearTimeout(flashTimer);
+});
 </script>
 
 <style scoped>
 .chat-pane {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -365,6 +442,10 @@ watch(
     gap: 18px;
     scrollbar-width: thin;
     scrollbar-color: #3a3a3a transparent;
+}
+
+.chat-stream.has-muse-head {
+    padding-top: 106px;
 }
 
 .chat-stream::-webkit-scrollbar {
@@ -403,12 +484,87 @@ watch(
     text-align: center;
 }
 
-.spark-icon {
-    display: block;
-    width: 30px;
-    height: 30px;
-    margin: 0 auto 12px;
-    filter: drop-shadow(0 0 8px rgba(102, 148, 255, 0.35));
+.empty-bear-wrap {
+    position: relative;
+    margin: 0 auto 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.empty-sub {
+    margin-top: 6px;
+    font-size: 12px;
+    color: #9ca3af;
+}
+
+/* Muse 同款悬浮居中头像 + 贴底小胶囊（顶部加柔光渐变防止滚过文字太生硬） */
+.muse-float-head {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 10px 0 18px;
+    z-index: 6;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    background: linear-gradient(to bottom, #141414 0%, rgba(20, 20, 20, 0.88) 58%, rgba(20, 20, 20, 0) 100%);
+    pointer-events: none;
+}
+
+.muse-float-head :deep(.ai-bear-avatar) {
+    pointer-events: auto;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.muse-pill,
+.empty-muse-pill {
+    margin-top: -12px;
+    position: relative;
+    z-index: 2;
+    padding: 3px 12px;
+    border-radius: 999px;
+    background: rgba(24, 26, 31, 0.92);
+    backdrop-filter: blur(8px);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: #f3f4f6;
+    letter-spacing: 0.3px;
+    white-space: nowrap;
+    transition: color 0.2s ease, border-color 0.2s ease;
+}
+
+.muse-pill.is-thinking,
+.empty-muse-pill.is-thinking {
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.55);
+}
+
+.muse-pill.is-typing,
+.empty-muse-pill.is-typing {
+    color: #93c5fd;
+    border-color: rgba(96, 165, 250, 0.45);
+}
+
+.muse-pill.is-success,
+.empty-muse-pill.is-success {
+    color: #86efac;
+    border-color: rgba(34, 197, 94, 0.6);
+}
+
+.muse-pill.is-fail,
+.empty-muse-pill.is-fail {
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.6);
+}
+
+.muse-pill.is-shy,
+.empty-muse-pill.is-shy {
+    color: #f9a8d4;
+    border-color: rgba(244, 114, 182, 0.55);
 }
 
 .empty-title {
@@ -834,6 +990,7 @@ watch(
     display: flex;
     flex-direction: column;
     gap: 8px;
+    cursor: text;
     transition: border-color 0.18s ease;
 }
 

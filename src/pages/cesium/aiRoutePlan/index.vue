@@ -184,6 +184,7 @@
         <div v-if="rightMode === 'mini'" class="mini-assistant-dock">
             <div class="mini-capsule">
                 <div class="mini-composer">
+                    <AiBearAvatar :mood="miniBearMood" :look="miniBearLook" :size="46" />
                     <textarea
                         ref="miniInputRef"
                         v-model="miniDraft"
@@ -271,6 +272,7 @@ import {
 import RouteControlPanel from './components/RouteControlPanel.vue';
 import RouteValidationCard from './components/RouteValidationCard.vue';
 import RouteChatPanel from './components/RouteChatPanel.vue';
+import AiBearAvatar from './components/AiBearAvatar.vue';
 import MapLayerFloatingBar from './components/MapLayerFloatingBar.vue';
 import { useGeoLayers, aslToHae } from './composables/useGeoLayers';
 import { useRouteRenderer } from './composables/useRouteRenderer';
@@ -328,6 +330,17 @@ const miniInputRef = ref(null);
 const chatMessages = ref([]);
 const chatLoading = ref(false);
 let msgSeed = 1;
+
+const miniBearLook = computed(() => {
+    const len = miniDraft.value.length;
+    if (len === 0) return 50;
+    return Math.min(92, 12 + len * 2.8);
+});
+const miniBearMood = computed(() => {
+    if (chatLoading.value) return 'thinking';
+    if (miniDraft.value.trim().length > 0) return 'typing';
+    return 'idle';
+});
 
 const cleanPlaceName = name => String(name || '').replace(/【模拟起降点】/g, '').trim();
 
@@ -1092,6 +1105,9 @@ onMounted(async () => {
     await initCesium('aiRouteCesiumContainer', {
         depthTestAgainstTerrain: true,
         debugShowFramesPerSecond: true,
+        requestRenderMode: true,
+        maximumRenderTimeChange: Infinity,
+        shouldAnimate: false,
         baseLayer: new Cesium.ImageryLayer(
             new Cesium.WebMapTileServiceImageryProvider({
                 url: `https://t{s}.tianditu.gov.cn/img_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=img&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX={TileMatrix}&TILEROW={TileRow}&TILECOL={TileCol}&tk=${TDT_KEY}`,
@@ -1125,10 +1141,11 @@ onMounted(async () => {
         destination: Cesium.Cartesian3.fromDegrees(112.562, 37.835, 6200),
         orientation: {
             heading: 0,
-            pitch: Cesium.Math.toRadians(-48),
+            pitch: Cesium.Math.toRadians(-90),
             roll: 0,
         },
     });
+    viewer.value.scene.requestRender?.();
 
     bindInteractions();
 
@@ -1349,7 +1366,7 @@ onUnmounted(() => {
 
 .mini-composer {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     gap: 10px;
 }
 

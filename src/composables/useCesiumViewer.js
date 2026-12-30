@@ -43,6 +43,10 @@ export function useCesiumViewer(defaultContainerId = 'cesiumContainer1') {
     const cameraHeading = ref('--');   // 偏航角 (deg)
 
     let altitudeHandler = null;
+    let altitudeTimer = null;
+    let lastAltitudePickTs = 0;
+    let pendingEndPosition = null;
+    const ALTITUDE_PICK_INTERVAL_MS = 50;
 
     /**
      * 判断当前 Viewer 是否存活可用
@@ -187,52 +191,75 @@ export function useCesiumViewer(defaultContainerId = 'cesiumContainer1') {
         cameraHeading.value = Cesium.Math.toDegrees(viewer.value.camera.heading).toFixed(1);
     };
 
+    const updateCursorAltitude = (endPosition) => {
+        if (!isViewerAlive() || !endPosition) return;
+
+        // 1. 优先拾取实景三维模型/地形表面实际空间坐标
+        let cartesian = viewer.value.scene.pickPosition(endPosition);
+        if (!cartesian) {
+            const ray = viewer.value.camera.getPickRay(endPosition);
+            if (ray) {
+                cartesian = viewer.value.scene.globe.pick(ray, viewer.value.scene);
+            }
+        }
+        if (!cartesian) return;
+
+        // 2. 提取经纬度与地表高程 (WGS84 椭球高 / 地形高程)
+        const tmpCarto = Cesium.Cartographic.fromCartesian(cartesian);
+        if (!tmpCarto) return;
+
+        const lon = Cesium.Math.toDegrees(tmpCarto.longitude);
+        const lat = Cesium.Math.toDegrees(tmpCarto.latitude);
+
+        cursorLon.value = lon.toFixed(6);
+        cursorLat.value = lat.toFixed(6);
+
+        // 3. 读取真实地表 / 3D Tiles 模型 WGS84 椭球高 (HAE)
+        const hae = tmpCarto.height;
+        if (hae !== undefined && hae !== null) {
+            cursorHAE.value = hae.toFixed(2);
+            try {
+                // 使用 EGM96 全球重力场模型解算大地水准面高差距 N
+                const N = egm96.meanSeaLevel(lat, lon);
+                // 正高真海拔 ASL = HAE - N
+                const asl = hae - N;
+                cursorASL.value = asl.toFixed(2);
+            } catch (e) {
+                cursorASL.value = '--';
+            }
+        } else {
+            cursorHAE.value = '--';
+            cursorASL.value = '--';
+        }
+    };
+
     /**
-     * 设置鼠标移动坐标与高程 (HAE / ASL) 实时拾取
+     * 设置鼠标移动坐标与高程 (HAE / ASL) 实时拾取（50ms 节流，降低 pickPosition Depth Pass 开销）
      */
     const setupAltitudeTracker = () => {
         if (!isViewerAlive()) return;
 
         altitudeHandler = new Cesium.ScreenSpaceEventHandler(viewer.value.scene.canvas);
         altitudeHandler.setInputAction((movement) => {
-            if (!isViewerAlive()) return;
-
-            // 1. 优先拾取实景三维模型/地形表面实际空间坐标
-            let cartesian = viewer.value.scene.pickPosition(movement.endPosition);
-            if (!cartesian) {
-                const ray = viewer.value.camera.getPickRay(movement.endPosition);
-                if (ray) {
-                    cartesian = viewer.value.scene.globe.pick(ray, viewer.value.scene);
-                }
+            if (!isViewerAlive() || !movement?.endPosition) return;
+            const now = performance.now();
+            const remaining = ALTITUDE_PICK_INTERVAL_MS - (now - lastAltitudePickTs);
+            if (remaining <= 0) {
+                lastAltitudePickTs = now;
+                pendingEndPosition = null;
+                updateCursorAltitude(movement.endPosition);
+                return;
             }
-            if (!cartesian) return;
-
-            // 2. 提取经纬度与地表高程 (WGS84 椭球高 / 地形高程)
-            const tmpCarto = Cesium.Cartographic.fromCartesian(cartesian);
-            if (!tmpCarto) return;
-
-            const lon = Cesium.Math.toDegrees(tmpCarto.longitude);
-            const lat = Cesium.Math.toDegrees(tmpCarto.latitude);
-
-            cursorLon.value = lon.toFixed(6);
-            cursorLat.value = lat.toFixed(6);
-
-            // 3. 读取真实地表 / 3D Tiles 模型 WGS84 椭球高 (HAE)
-            const hae = tmpCarto.height;
-            if (hae !== undefined && hae !== null) {
-                cursorHAE.value = hae.toFixed(2);
-                try {
-                    // 使用 EGM96 全球重力场模型解算大地水准面高差距 N
-                    const N = egm96.meanSeaLevel(lat, lon);
-                    // 正高真海拔 ASL = HAE - N
-                    const asl = hae - N;
-                    cursorASL.value = asl.toFixed(2);
-                } catch (e) {
-                    cursorASL.value = '--';
-                }
-            } else {
-                cursorHAE.value = '--';
-                cursorASL.value = '--';
+            pendingEndPosition = Cesium.Cartesian2.clone(movement.endPosition, pendingEndPosition || new Cesium.Cartesian2());
+            if (!altitudeTimer) {
+                altitudeTimer = setTimeout(() => {
+                    altitudeTimer = null;
+                    if (!pendingEndPosition) return;
+                    lastAltitudePickTs = performance.now();
+                    const pos = pendingEndPosition;
+                    pendingEndPosition = null;
+                    updateCursorAltitude(pos);
+                }, remaining);
             }
         }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
     };
@@ -241,6 +268,11 @@ export function useCesiumViewer(defaultContainerId = 'cesiumContainer1') {
      * 彻底销毁 Viewer 与所有事件监听
      */
     const destroyCesium = () => {
+        if (altitudeTimer) {
+            clearTimeout(altitudeTimer);
+            altitudeTimer = null;
+        }
+        pendingEndPosition = null;
         if (altitudeHandler) {
             altitudeHandler.destroy();
             altitudeHandler = null;

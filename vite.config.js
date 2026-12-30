@@ -8,9 +8,21 @@ export default defineConfig(({ mode, command }) => {
         '@': path.resolve(import.meta.dirname, './src'),
     };
 
+    const cesiumStaticCachePlugin = {
+        name: 'cesium-static-cache',
+        configureServer(server) {
+            server.middlewares.use((req, res, next) => {
+                if (req.url && req.url.startsWith('/Cesium/')) {
+                    res.setHeader('Cache-Control', 'public, max-age=86400');
+                }
+                next();
+            });
+        },
+    };
+
     const commonConfig = {
         base: VITE_BASE_URL,
-        plugins: [vue()],
+        plugins: [vue(), cesiumStaticCachePlugin],
         resolve: {
             alias,
             extensions: ['.mjs', '.js', '.ts', '.jsx', '.tsx', '.json', '.vue'],

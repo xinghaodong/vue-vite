@@ -214,6 +214,13 @@ export function useRouteRenderer(viewerRef) {
         return { isClosedLoop, displayWaypoints };
     };
 
+    const requestRender = () => {
+        const viewer = viewerRef.value;
+        if (viewer && !viewer.isDestroyed?.()) {
+            viewer.scene.requestRender?.();
+        }
+    };
+
     const renderMarkers = ({ dockPt = null, targetPts = [], endPt = null, returnToHome = true, waypoints = [] } = {}) => {
         const ds = ensureSource('marker');
         if (!ds) return;
@@ -315,6 +322,7 @@ export function useRouteRenderer(viewerRef) {
                 });
             }
         }
+        requestRender();
     };
 
     const renderRoute = (waypoints = [], badSegmentIndices = [], options = {}) => {
@@ -455,6 +463,7 @@ export function useRouteRenderer(viewerRef) {
                 },
             });
         });
+        requestRender();
     };
 
     const flyToRoute = (waypoints = []) => {
@@ -463,13 +472,14 @@ export function useRouteRenderer(viewerRef) {
         const pts = waypoints.map(w => Cesium.Cartesian3.fromDegrees(w.lon, w.lat, aslToHae(w.aslHeight, w.lon, w.lat)));
         const sphere = Cesium.BoundingSphere.fromPoints(pts);
         viewer.camera.flyToBoundingSphere(sphere, {
-            offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-48), Math.max(1200, sphere.radius * 2.6)),
+            offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-90), Math.max(1200, sphere.radius * 2.6)),
             duration: 0.9,
         });
     };
 
     const clearRoute = () => {
         if (routeDs) routeDs.entities.removeAll();
+        requestRender();
     };
 
     const destroyRoute = () => {
@@ -480,6 +490,7 @@ export function useRouteRenderer(viewerRef) {
         }
         routeDs = null;
         markerDs = null;
+        requestRender();
     };
 
     return {
