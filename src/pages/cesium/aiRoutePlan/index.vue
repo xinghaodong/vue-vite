@@ -33,6 +33,20 @@
             @clear="handleClearRoute"
             @toggle-layer="setLayerVisible"
             @reload-layers="loadLayers"
+            @open-saved="handleOpenSavedDrawer"
+        />
+
+        <SavedRoutesDrawer
+            :visible="savedDrawerVisible"
+            :list="savedRoutes"
+            :loading="savedLoading"
+            :loading-id="loadingSavedId"
+            :deleting-id="deletingSavedId"
+            :active-id="activeSavedRouteId"
+            @close="savedDrawerVisible = false"
+            @refresh="refreshSavedRoutes"
+            @load="handleLoadSavedRoute"
+            @delete="handleDeleteSavedRoute"
         />
 
         <!-- 司空 2 同款快捷图层悬浮栏 -->
@@ -42,6 +56,20 @@
             :layers-loading="layersLoading"
             @toggle-layer="setLayerVisible"
             @reload-layers="loadLayers"
+            @open-saved="handleOpenSavedDrawer"
+        />
+
+        <SavedRoutesDrawer
+            :visible="savedDrawerVisible"
+            :list="savedRoutes"
+            :loading="savedLoading"
+            :loading-id="loadingSavedId"
+            :deleting-id="deletingSavedId"
+            :active-id="activeSavedRouteId"
+            @close="savedDrawerVisible = false"
+            @refresh="refreshSavedRoutes"
+            @load="handleLoadSavedRoute"
+            @delete="handleDeleteSavedRoute"
         />
 
         <!-- 右侧统一工作面板（Tab：AI 助手 / 校验报告 / 航点清单） -->
@@ -152,7 +180,11 @@
                             :return-to-home="activeReturnToHome"
                             :validating="validating"
                             :exporting="exporting"
+                            :saving="savingRoute"
+                            :saved-route-id="activeSavedRouteId"
                             @export-kmz="handleExportKmz"
+                            @save-route="handleSaveRoute"
+                            @update-saved="handleUpdateSavedRoute"
                         />
                     </div>
 
@@ -160,21 +192,47 @@
                         <div v-if="!waypoints.length" class="wp-empty">
                             暂无航点，请先生成航线或通过 AI 助手规划。
                         </div>
-                        <div v-else class="wp-list">
-                            <div
-                                v-for="(wp, idx) in waypoints"
-                                :key="`${wp.seq}-${idx}`"
-                                class="wp-row"
-                                @click="handleFocusWaypoint(wp)"
-                            >
-                                <span class="wp-seq">#{{ wp.seq }}</span>
-                                <span class="wp-role" :class="waypointRole(wp, idx).cls">
-                                    {{ waypointRole(wp, idx).label }}
-                                </span>
-                                <span class="wp-coord">{{ wp.lon.toFixed(5) }}, {{ wp.lat.toFixed(5) }}</span>
-                                <span class="wp-alt">{{ Math.round(wp.altitude) }}m</span>
+                        <template v-else>
+                            <div class="wp-toolbar">
+                                <button type="button" class="wp-tool-btn" @click="applyNadirToTargets">
+                                    巡检点一键俯拍
+                                </button>
+                                <button
+                                    v-if="totalActionCount > 0"
+                                    type="button"
+                                    class="wp-tool-btn is-danger"
+                                    @click="clearAllWaypointActions"
+                                >
+                                    清空动作 ({{ totalActionCount }})
+                                </button>
                             </div>
-                        </div>
+                            <div class="wp-list">
+                                <div
+                                    v-for="(wp, idx) in waypoints"
+                                    :key="`${wp.seq}-${idx}`"
+                                    class="wp-card"
+                                    :class="{ expanded: expandedWpIdx === idx }"
+                                >
+                                    <div class="wp-row" @click="toggleWaypointExpand(idx, wp)">
+                                        <span class="wp-seq">#{{ wp.seq }}</span>
+                                        <span class="wp-role" :class="waypointRole(wp, idx).cls">
+                                            {{ waypointRole(wp, idx).label }}
+                                        </span>
+                                        <span class="wp-coord">{{ wp.lon.toFixed(5) }}, {{ wp.lat.toFixed(5) }}</span>
+                                        <span v-if="wp.actions?.length" class="wp-act-badges" :title="formatWpActionsTitle(wp.actions)">
+                                            {{ formatWpActionsIcons(wp.actions) }}
+                                        </span>
+                                        <span class="wp-alt">{{ Math.round(wp.altitude) }}m</span>
+                                    </div>
+                                    <WaypointActionEditor
+                                        v-if="expandedWpIdx === idx"
+                                        :model-value="wp.actions || []"
+                                        :default-heading="wp.heading ?? 0"
+                                        @update:model-value="list => handleUpdateWaypointActions(idx, list)"
+                                    />
+                                </div>
+                            </div>
+                        </template>
                     </div>
                 </div>
             </template>
@@ -258,7 +316,7 @@
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { useCesiumViewer } from '@/composables/useCesiumViewer';
 import {
     planAiRoute,
@@ -268,10 +326,17 @@ import {
     searchRoutePlaces,
     searchRouteRoads,
     cacheRoutePlace,
+    saveAiRoute,
+    updateSavedRoute,
+    listSavedRoutes,
+    getSavedRouteDetail,
+    deleteSavedRoute,
 } from '@/api/aiRoute';
 import RouteControlPanel from './components/RouteControlPanel.vue';
 import RouteValidationCard from './components/RouteValidationCard.vue';
 import RouteChatPanel from './components/RouteChatPanel.vue';
+import WaypointActionEditor from './components/WaypointActionEditor.vue';
+import SavedRoutesDrawer from './components/SavedRoutesDrawer.vue';
 import AiBearAvatar from './components/AiBearAvatar.vue';
 import MapLayerFloatingBar from './components/MapLayerFloatingBar.vue';
 import { useGeoLayers, aslToHae } from './composables/useGeoLayers';
@@ -318,9 +383,20 @@ const planning = ref(false);
 const validating = ref(false);
 const exporting = ref(false);
 const waypoints = ref([]);
+const expandedWpIdx = ref(-1);
 const validationReport = ref(null);
 const gridMeta = ref(null);
 const inputHash = ref('');
+
+// 已保存航线状态（复用后端 MySQL /cesium/*）
+const savedDrawerVisible = ref(false);
+const savedRoutes = ref([]);
+const savedLoading = ref(false);
+const savingRoute = ref(false);
+const loadingSavedId = ref(null);
+const deletingSavedId = ref(null);
+const activeSavedRouteId = ref(null);
+const activeSavedRouteName = ref('');
 
 // 右侧工作面板状态（'dock' 展开 | 'mini' 底部悬浮胶囊 | 'rail' 极窄收起条）
 const activeRightTab = ref('chat');
@@ -550,9 +626,18 @@ const applyRouteResult = (data, { switchToReport = false } = {}) => {
     const isClosedLoop = data.returnToHome !== undefined ? Boolean(data.returnToHome) : returnToHome.value;
     activeReturnToHome.value = isClosedLoop;
     waypoints.value = data.waypoints || [];
+    if (!data.actionOnlyUpdate) {
+        expandedWpIdx.value = -1;
+        activeSavedRouteId.value = null;
+        activeSavedRouteName.value = '';
+    }
     validationReport.value = data.validationReport || null;
-    gridMeta.value = data.gridMeta || null;
-    inputHash.value = data.inputHash || '';
+    if (data.gridMeta !== undefined) {
+        gridMeta.value = data.gridMeta || null;
+    }
+    if (data.inputHash !== undefined) {
+        inputHash.value = data.inputHash || '';
+    }
     pickMode.value = '';
 
     syncMarkers();
@@ -563,7 +648,9 @@ const applyRouteResult = (data, { switchToReport = false } = {}) => {
         dockPt: dockPt.value,
         endPt: endPt.value,
     });
-    flyToRoute(waypoints.value);
+    if (!data.actionOnlyUpdate) {
+        flyToRoute(waypoints.value);
+    }
 
     if (switchToReport) {
         openRightTab('report');
@@ -650,11 +737,322 @@ const handleRevalidate = async () => {
 
 const handleClearRoute = () => {
     waypoints.value = [];
+    expandedWpIdx.value = -1;
     validationReport.value = null;
     gridMeta.value = null;
     inputHash.value = '';
+    activeSavedRouteId.value = null;
+    activeSavedRouteName.value = '';
     clearRoute();
     syncMarkers();
+};
+
+// ---------------- 已保存航线（复用 MySQL /cesium/*） ----------------
+const suggestRouteName = () => {
+    const start = cleanPlaceName(dockPt.value?.name) || '起飞点';
+    if (activeReturnToHome.value) {
+        const firstTarget = cleanPlaceName(targetPts.value[0]?.name) || '巡检点';
+        return `${start}→${firstTarget}(闭环)`;
+    }
+    const end = cleanPlaceName(endPt.value?.name) || '终点';
+    return `${start}→${end}`;
+};
+
+const buildSavePayload = name => ({
+    name,
+    pointNum: waypoints.value.length,
+    time: Math.round(Number(validationReport.value?.estimatedTimeSec) || 0),
+    status: validationReport.value?.passed ? 1 : 0,
+    speed: String(form.speed ?? 10),
+    trackmileage: String(Math.round(Number(validationReport.value?.totalDistanceM) || 0)),
+    heightMode: form.heightMode,
+    returnToHome: activeReturnToHome.value,
+    cruiseHeight: Number(form.cruiseHeight) || 120,
+    safetyMargin: Number(form.safetyMargin) || 30,
+    isSimulated: Boolean(validationReport.value?.isSimulated),
+    validationPassed: Boolean(validationReport.value?.passed),
+    dataVersion: validationReport.value?.dataVersion || '',
+    dockName: cleanPlaceName(dockPt.value?.name) || '',
+    endName: activeReturnToHome.value ? '' : cleanPlaceName(endPt.value?.name) || '',
+    viaRoads: Array.isArray(form.viaRoads) ? form.viaRoads : [],
+    targetPoints: targetPts.value.map(t => ({
+        name: cleanPlaceName(t.name) || undefined,
+        lon: Number(t.lon),
+        lat: Number(t.lat),
+    })),
+    inputHash: inputHash.value || '',
+    tempWaypoints: waypoints.value.map((w, idx) => ({
+        seq: w.seq ?? idx + 1,
+        latitude: Number(w.lat),
+        longitude: Number(w.lon),
+        height: Number(w.altitude ?? form.cruiseHeight ?? 120),
+        aslHeight: Number.isFinite(Number(w.aslHeight)) ? Number(w.aslHeight) : undefined,
+        groundAsl: Number.isFinite(Number(w.groundAsl)) ? Number(w.groundAsl) : undefined,
+        speed: Number.isFinite(Number(w.speed)) ? Number(w.speed) : Number(form.speed ?? 10),
+        heading: Number.isFinite(Number(w.heading)) ? Number(w.heading) : 0,
+        actions: Array.isArray(w.actions) ? w.actions : [],
+    })),
+});
+
+const refreshSavedRoutes = async () => {
+    savedLoading.value = true;
+    try {
+        const res = await listSavedRoutes({ page: 1, pageSize: 50 });
+        const data = res?.data ?? res;
+        savedRoutes.value = Array.isArray(data?.list) ? data.list : [];
+    } catch (err) {
+        ElMessage.error(err?.response?.data?.message || err?.message || '获取已保存航线失败');
+    } finally {
+        savedLoading.value = false;
+    }
+};
+
+const handleOpenSavedDrawer = () => {
+    savedDrawerVisible.value = true;
+    refreshSavedRoutes();
+};
+
+const handleSaveRoute = async () => {
+    if (waypoints.value.length < 2) {
+        ElMessage.warning('暂无可保存的航线');
+        return;
+    }
+    let name = '';
+    try {
+        const { value } = await ElMessageBox.prompt('请输入航线名称', activeSavedRouteId.value ? '另存为新航线' : '保存航线', {
+            confirmButtonText: '保存',
+            cancelButtonText: '取消',
+            inputValue: activeSavedRouteName.value ? `${activeSavedRouteName.value}副本` : suggestRouteName(),
+            inputValidator: v => {
+                if (!String(v || '').trim()) return '航线名称不能为空';
+                if (String(v).trim().length > 100) return '名称不能超过 100 字';
+                return true;
+            },
+        });
+        name = String(value || '').trim();
+    } catch {
+        return;
+    }
+
+    savingRoute.value = true;
+    try {
+        const res = await saveAiRoute(buildSavePayload(name));
+        const saved = res?.data ?? res;
+        activeSavedRouteId.value = saved?.id ?? null;
+        activeSavedRouteName.value = saved?.name || name;
+        ElMessage.success(`已保存航线「${activeSavedRouteName.value}」`);
+        if (savedDrawerVisible.value) refreshSavedRoutes();
+    } catch (err) {
+        ElMessage.error(err?.response?.data?.message || err?.message || '保存航线失败');
+    } finally {
+        savingRoute.value = false;
+    }
+};
+
+const handleUpdateSavedRoute = async () => {
+    if (!activeSavedRouteId.value || waypoints.value.length < 2) return;
+    savingRoute.value = true;
+    try {
+        const name = activeSavedRouteName.value || suggestRouteName();
+        const res = await updateSavedRoute({ id: Number(activeSavedRouteId.value), ...buildSavePayload(name) });
+        const saved = res?.data ?? res;
+        activeSavedRouteName.value = saved?.name || name;
+        ElMessage.success(`已更新航线「${activeSavedRouteName.value}」`);
+        if (savedDrawerVisible.value) refreshSavedRoutes();
+    } catch (err) {
+        ElMessage.error(err?.response?.data?.message || err?.message || '更新航线失败');
+    } finally {
+        savingRoute.value = false;
+    }
+};
+
+const handleLoadSavedRoute = async id => {
+    loadingSavedId.value = id;
+    try {
+        const res = await getSavedRouteDetail(id);
+        const detail = res?.data ?? res;
+        const rawWps = Array.isArray(detail?.tempWaypoints) ? detail.tempWaypoints : [];
+        if (rawWps.length < 2) {
+            throw new Error('该航线航点数据不足，无法加载');
+        }
+
+        const isLoop = Boolean(detail.returnToHome);
+        const mode = detail.heightMode === 'ASL' ? 'ASL' : 'RELATIVE';
+        form.heightMode = mode;
+        form.cruiseHeight = Number(detail.cruiseHeight) || Number(rawWps[0]?.height) || 120;
+        form.safetyMargin = Number(detail.safetyMargin) || 30;
+        form.speed = Number(detail.speed) || Number(rawWps[0]?.speed) || 10;
+        form.viaRoads = Array.isArray(detail.viaRoads) ? detail.viaRoads : [];
+        returnToHome.value = isLoop;
+        activeReturnToHome.value = isLoop;
+
+        const restoredWps = rawWps
+            .slice()
+            .sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0) || (a.id || 0) - (b.id || 0))
+            .map((w, idx) => ({
+                seq: Number(w.seq) || idx + 1,
+                lon: Number(w.longitude),
+                lat: Number(w.latitude),
+                altitude: Number(w.height),
+                aslHeight: w.aslHeight !== null && w.aslHeight !== undefined ? Number(w.aslHeight) : undefined,
+                groundAsl: w.groundAsl !== null && w.groundAsl !== undefined ? Number(w.groundAsl) : 780,
+                heightMode: mode,
+                speed: Number(w.speed) || form.speed,
+                heading: Number(w.heading) || 0,
+                actions: Array.isArray(w.actions) ? w.actions : [],
+            }));
+
+        const firstWp = restoredWps[0];
+        const lastWp = restoredWps[restoredWps.length - 1];
+        selectedDockId.value = '';
+        dockPt.value = { lon: firstWp.lon, lat: firstWp.lat, name: detail.dockName || '已保存起飞点' };
+
+        if (isLoop) {
+            selectedEndId.value = '';
+            endPt.value = null;
+        } else {
+            selectedEndId.value = '';
+            endPt.value = { lon: lastWp.lon, lat: lastWp.lat, name: detail.endName || '已保存终点' };
+        }
+
+        targetPts.value = Array.isArray(detail.targetPoints)
+            ? detail.targetPoints.map((t, idx) => ({
+                  id: '',
+                  lon: Number(t.lon),
+                  lat: Number(t.lat),
+                  name: t.name || `巡检点${idx + 1}`,
+              }))
+            : [];
+
+        waypoints.value = restoredWps;
+        expandedWpIdx.value = -1;
+        inputHash.value = detail.inputHash || '';
+        gridMeta.value = null;
+        activeSavedRouteId.value = detail.id;
+        activeSavedRouteName.value = detail.name || '';
+        savedDrawerVisible.value = false;
+
+        // 加载后强制调一次服务端复核，刷新最新空域/障碍物合规状态并补齐精确 aslHeight/groundAsl
+        await handleRevalidate();
+        flyToRoute(waypoints.value);
+        openRightTab('report');
+        ElMessage.success(`已加载航线「${activeSavedRouteName.value}」`);
+    } catch (err) {
+        ElMessage.error(err?.response?.data?.message || err?.message || '加载航线失败');
+    } finally {
+        loadingSavedId.value = null;
+    }
+};
+
+const handleDeleteSavedRoute = async item => {
+    try {
+        await ElMessageBox.confirm(`确定删除航线「${item.name}」吗？删除后不可恢复。`, '删除确认', {
+            confirmButtonText: '删除',
+            cancelButtonText: '取消',
+            type: 'warning',
+        });
+    } catch {
+        return;
+    }
+
+    deletingSavedId.value = item.id;
+    try {
+        await deleteSavedRoute(item.id);
+        if (Number(activeSavedRouteId.value) === Number(item.id)) {
+            activeSavedRouteId.value = null;
+            activeSavedRouteName.value = '';
+        }
+        ElMessage.success(`已删除「${item.name}」`);
+        await refreshSavedRoutes();
+    } catch (err) {
+        ElMessage.error(err?.response?.data?.message || err?.message || '删除航线失败');
+    } finally {
+        deletingSavedId.value = null;
+    }
+};
+
+const totalActionCount = computed(() =>
+    waypoints.value.reduce((sum, w) => sum + (Array.isArray(w.actions) ? w.actions.length : 0), 0),
+);
+
+const formatWpActionsIcons = actions => {
+    if (!Array.isArray(actions) || !actions.length) return '';
+    const icons = [];
+    if (actions.some(a => a.type === 'rotateYaw')) icons.push('↻');
+    if (actions.some(a => a.type === 'gimbalPitch')) icons.push('∠');
+    if (actions.some(a => a.type === 'hover')) icons.push('⏱');
+    if (actions.some(a => a.type === 'takePhoto')) icons.push('📷');
+    return icons.join('');
+};
+
+const formatWpActionsTitle = actions => {
+    if (!Array.isArray(actions) || !actions.length) return '';
+    return actions
+        .map(a => {
+            if (a.type === 'rotateYaw') return `航向 ${a.headingDeg}°`;
+            if (a.type === 'gimbalPitch') return `云台 ${a.pitchDeg}°`;
+            if (a.type === 'hover') return `悬停 ${a.hoverTimeSec}s`;
+            return '拍照';
+        })
+        .join(' → ');
+};
+
+const toggleWaypointExpand = (idx, wp) => {
+    expandedWpIdx.value = expandedWpIdx.value === idx ? -1 : idx;
+    handleFocusWaypoint(wp);
+};
+
+const syncRouteVisualOnly = () => {
+    renderRoute(waypoints.value, validationReport.value?.badSegmentIndices || [], {
+        returnToHome: activeReturnToHome.value,
+        warnSegmentIndices: validationReport.value?.warnSegmentIndices || [],
+        targetPts: targetPts.value,
+        dockPt: dockPt.value,
+        endPt: endPt.value,
+    });
+};
+
+const handleUpdateWaypointActions = (idx, nextActions) => {
+    const wp = waypoints.value[idx];
+    if (!wp) return;
+    wp.actions = Array.isArray(nextActions) ? nextActions : [];
+    syncRouteVisualOnly();
+};
+
+const applyNadirToTargets = () => {
+    if (!waypoints.value.length) return;
+    const isLoop = activeReturnToHome.value;
+    const lastDisplayIdx = isLoop && waypoints.value.length >= 3 ? waypoints.value.length - 2 : waypoints.value.length - 1;
+    const matchedIndices = [];
+    if (targetPts.value.length > 0) {
+        for (const t of targetPts.value) {
+            const idx = waypoints.value.findIndex((w, i) => i > 0 && approxDistanceM(w, t) < 30);
+            if (idx >= 0 && !matchedIndices.includes(idx)) matchedIndices.push(idx);
+        }
+    }
+    const preset = [
+        { type: 'gimbalPitch', pitchDeg: -90 },
+        { type: 'takePhoto' },
+    ];
+    if (matchedIndices.length > 0) {
+        matchedIndices.forEach(i => {
+            waypoints.value[i].actions = preset.map(a => ({ ...a }));
+        });
+        ElMessage.success(`已为 ${matchedIndices.length} 个巡检点设置垂直俯拍`);
+    } else {
+        const idx = Math.max(0, lastDisplayIdx);
+        waypoints.value[idx].actions = preset.map(a => ({ ...a }));
+        ElMessage.success(`当前为点对点直飞，已为终点 #${waypoints.value[idx].seq ?? idx + 1} 设置垂直俯拍`);
+    }
+    syncRouteVisualOnly();
+};
+
+const clearAllWaypointActions = () => {
+    waypoints.value.forEach(w => {
+        w.actions = [];
+    });
+    syncRouteVisualOnly();
+    ElMessage.success('已清空所有航点动作');
 };
 
 const handleExportKmz = async () => {
@@ -737,6 +1135,19 @@ const buildChatContext = () => {
     }
     if (!returnToHome.value && endPt.value) {
         ctx.to = toContextPoint(endPt.value);
+    }
+    if (waypoints.value.length >= 2) {
+        ctx.currentWaypoints = waypoints.value.map(w => ({
+            seq: w.seq,
+            lon: w.lon,
+            lat: w.lat,
+            altitude: w.altitude,
+            aslHeight: w.aslHeight,
+            heightMode: w.heightMode,
+            speed: w.speed,
+            heading: w.heading,
+            actions: Array.isArray(w.actions) ? w.actions : [],
+        }));
     }
     return ctx;
 };
@@ -877,7 +1288,8 @@ const sendChatRequest = async ({ message, confirmPlaceSelections = undefined, di
         if (data.status === 'planned' && data.routeResult) {
             applyRouteResult(data.routeResult, { switchToReport: false });
             const rep = data.routeResult.validationReport;
-            if (rep) {
+            // 仅更新航点动作时直接展示后端 reply 明细，不再重复弹出“已生成合规航线”大卡片
+            if (rep && !data.routeResult.actionOnlyUpdate) {
                 const isLoop = Boolean(data.routeResult.returnToHome);
                 const startLabel = cleanPlaceName(dockPt.value?.name) || '机巢';
                 const viaLabels = targetPts.value.map(t => cleanPlaceName(t.name)).filter(Boolean);
@@ -1526,11 +1938,54 @@ onUnmounted(() => {
     border-radius: 8px;
 }
 
+.wp-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 12px 0;
+}
+
+.wp-tool-btn {
+    border: 1px solid #2d4261;
+    background: #1d2736;
+    color: #93c5fd;
+    font-size: 11px;
+    padding: 4px 8px;
+    border-radius: 5px;
+    cursor: pointer;
+}
+
+.wp-tool-btn:hover {
+    background: #24354c;
+}
+
+.wp-tool-btn.is-danger {
+    margin-left: auto;
+    border-color: #5c2b2e;
+    background: #2d181a;
+    color: #fca5a5;
+}
+
+.wp-tool-btn.is-danger:hover {
+    background: #3f2023;
+}
+
 .wp-list {
     padding: 10px 12px;
     display: flex;
     flex-direction: column;
     gap: 6px;
+}
+
+.wp-card {
+    border-radius: 6px;
+    background: #222222;
+    overflow: hidden;
+    border: 1px solid transparent;
+}
+
+.wp-card.expanded {
+    border-color: #353842;
 }
 
 .wp-row {
@@ -1539,11 +1994,17 @@ onUnmounted(() => {
     gap: 8px;
     padding: 8px 10px;
     border-radius: 6px;
-    background: #222222;
+    background: transparent;
     border: none;
     font-size: 11.5px;
     cursor: pointer;
     transition: background-color 0.15s ease;
+}
+
+.wp-act-badges {
+    font-size: 11px;
+    letter-spacing: 1px;
+    flex-shrink: 0;
 }
 
 .wp-row:hover {
