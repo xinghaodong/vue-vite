@@ -54,22 +54,13 @@
             :visibility="visibility"
             :stats="stats"
             :layers-loading="layersLoading"
+            :sr-available="srAvailable"
+            :sr-enabled="srEnabled"
+            :sr-zones="srZones"
             @toggle-layer="setLayerVisible"
             @reload-layers="loadLayers"
-            @open-saved="handleOpenSavedDrawer"
-        />
-
-        <SavedRoutesDrawer
-            :visible="savedDrawerVisible"
-            :list="savedRoutes"
-            :loading="savedLoading"
-            :loading-id="loadingSavedId"
-            :deleting-id="deletingSavedId"
-            :active-id="activeSavedRouteId"
-            @close="savedDrawerVisible = false"
-            @refresh="refreshSavedRoutes"
-            @load="handleLoadSavedRoute"
-            @delete="handleDeleteSavedRoute"
+            @toggle-sr="handleToggleSr"
+            @fly-sr="handleFlyToSr"
         />
 
         <!-- 右侧统一工作面板（Tab：AI 助手 / 校验报告 / 航点清单） -->
@@ -397,6 +388,122 @@ const loadingSavedId = ref(null);
 const deletingSavedId = ref(null);
 const activeSavedRouteId = ref(null);
 const activeSavedRouteName = ref('');
+
+// 局部 Real-ESRGAN 超分影像测试层（太原南站 / 迎泽公园 19-20 级，本地 8091 静态服务）
+const srAvailable = ref(false);
+const srEnabled = ref(true);
+const srZones = ref([]);
+let srLayers = [];
+let srBorders = [];
+let removeSrCamListener = null;
+const SR_SHOW_MAX_HEIGHT_M = 2000;
+
+const getSrBaseUrl = () => `http://${window.location.hostname}:8091`;
+
+const syncSrVisibilityByCamera = () => {
+    const v = viewer.value;
+    if (!v || v.isDestroyed?.()) return;
+    const h = v.camera?.positionCartographic?.height ?? 0;
+    const shouldShow = srEnabled.value && h <= SR_SHOW_MAX_HEIGHT_M;
+    srLayers.forEach(l => {
+        l.show = shouldShow;
+    });
+    srBorders.forEach(e => {
+        e.show = srEnabled.value;
+    });
+};
+
+const handleToggleSr = visible => {
+    srEnabled.value = Boolean(visible);
+    syncSrVisibilityByCamera();
+    viewer.value?.scene?.requestRender?.();
+};
+
+const handleFlyToSr = zone => {
+    const v = viewer.value;
+    const target = zone?.center || srZones.value[0]?.center;
+    if (!v || v.isDestroyed?.() || !target) return;
+    v.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(target.lon, target.lat, 380),
+        orientation: {
+            heading: 0,
+            pitch: Cesium.Math.toRadians(-90),
+            roll: 0,
+        },
+        duration: 0.9,
+    });
+};
+
+const clearSrOverlay = () => {
+    const v = viewer.value;
+    if (removeSrCamListener) {
+        removeSrCamListener();
+        removeSrCamListener = null;
+    }
+    if (v && !v.isDestroyed?.()) {
+        srLayers.forEach(l => v.imageryLayers.remove(l, true));
+        srBorders.forEach(e => v.entities.remove(e));
+    }
+    srLayers = [];
+    srBorders = [];
+};
+
+const initSrOverlay = async () => {
+    const v = viewer.value;
+    if (!v || v.isDestroyed?.()) return;
+    try {
+        const resp = await fetch(`${getSrBaseUrl()}/meta.json`, { cache: 'no-cache' });
+        if (!resp.ok) return;
+        const meta = await resp.json();
+        const zones = Array.isArray(meta?.zones) && meta.zones.length
+            ? meta.zones
+            : meta?.bounds
+              ? [{ id: 'south-station', name: '太原南站', center: meta.center, bounds: meta.bounds }]
+              : [];
+        if (!zones.length || v.isDestroyed?.()) return;
+
+        clearSrOverlay();
+        srZones.value = zones;
+
+        for (const z of zones) {
+            const b = z?.bounds;
+            if (!b || !Number.isFinite(b.west) || !Number.isFinite(b.east)) continue;
+            const rect = Cesium.Rectangle.fromDegrees(b.west, b.south, b.east, b.north);
+            const provider = new Cesium.UrlTemplateImageryProvider({
+                url: `${getSrBaseUrl()}/tiles/{z}/{x}/{y}.jpg`,
+                tilingScheme: new Cesium.WebMercatorTilingScheme(),
+                rectangle: rect,
+                minimumLevel: 19,
+                maximumLevel: 20,
+                tileWidth: 256,
+                tileHeight: 256,
+            });
+            const layer = v.imageryLayers.addImageryProvider(provider, Math.min(1, v.imageryLayers.length));
+            srLayers.push(layer);
+
+            const border = v.entities.add({
+                id: `sr_zone_border_${z.id}`,
+                rectangle: {
+                    coordinates: rect,
+                    fill: false,
+                    outline: true,
+                    outlineColor: Cesium.Color.fromCssColorString('#22d3ee').withAlpha(0.75),
+                    outlineWidth: 1.5,
+                    height: 0,
+                },
+            });
+            srBorders.push(border);
+        }
+
+        srAvailable.value = srLayers.length > 0;
+        removeSrCamListener = v.camera.changed.addEventListener(syncSrVisibilityByCamera);
+        syncSrVisibilityByCamera();
+        window.__setSrVisible = handleToggleSr;
+        v.scene.requestRender?.();
+    } catch {
+        // 本地 8091 超分测试服务未启动时静默跳过
+    }
+};
 
 // 右侧工作面板状态（'dock' 展开 | 'mini' 底部悬浮胶囊 | 'rail' 极窄收起条）
 const activeRightTab = ref('chat');
@@ -1519,6 +1626,7 @@ onMounted(async () => {
         debugShowFramesPerSecond: true,
         requestRenderMode: true,
         maximumRenderTimeChange: Infinity,
+        maximumScreenSpaceError:1.8,
         shouldAnimate: false,
         baseLayer: new Cesium.ImageryLayer(
             new Cesium.WebMapTileServiceImageryProvider({
@@ -1567,13 +1675,19 @@ onMounted(async () => {
     await loadInitialMeta();
     if (!viewer.value || viewer.value.isDestroyed?.()) return;
 
-    loadLayers().catch(err => {
-        console.error('[aiRoutePlan] 加载空间图层失败:', err);
-        ElMessage.error(`加载空间图层失败: ${err?.message || '请确认 PG_ENABLED=true 并已重启后端'}`);
-    });
+    loadLayers()
+        .catch(err => {
+            console.error('[aiRoutePlan] 加载空间图层失败:', err);
+            ElMessage.error(`加载空间图层失败: ${err?.message || '请确认 PG_ENABLED=true 并已重启后端'}`);
+        })
+        .finally(() => {
+            initSrOverlay();
+        });
 });
 
 onUnmounted(() => {
+    clearSrOverlay();
+    if (window.__setSrVisible === handleToggleSr) delete window.__setSrVisible;
     destroyInteractions();
     destroyRoute();
     destroyLayers();

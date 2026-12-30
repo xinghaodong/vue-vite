@@ -74,6 +74,30 @@
                         />
                     </div>
                 </div>
+                <div v-if="srAvailable" class="pop-sr-box">
+                    <div class="pop-row">
+                        <span class="pop-name">
+                            <i class="swatch" style="background: #22d3ee"></i>
+                            超分测试(19-20)
+                        </span>
+                        <el-switch
+                            :model-value="srEnabled"
+                            size="small"
+                            @change="v => $emit('toggle-sr', Boolean(v))"
+                        />
+                    </div>
+                    <div v-if="srZones.length" class="pop-sr-zones">
+                        <button
+                            v-for="z in srZones"
+                            :key="z.id"
+                            type="button"
+                            class="pop-btn pop-sr-fly"
+                            @click="$emit('fly-sr', z)"
+                        >
+                            定位{{ z.name }}
+                        </button>
+                    </div>
+                </div>
                 <div class="pop-actions">
                     <button type="button" class="pop-btn" @click="setAll(true)">全部显示</button>
                     <button type="button" class="pop-btn" @click="setAll(false)">仅看航线</button>
@@ -90,9 +114,12 @@ defineProps({
     visibility: { type: Object, required: true },
     stats: { type: Object, required: true },
     layersLoading: { type: Boolean, default: false },
+    srAvailable: { type: Boolean, default: false },
+    srEnabled: { type: Boolean, default: false },
+    srZones: { type: Array, default: () => [] },
 });
 
-const emit = defineEmits(['toggle-layer', 'reload-layers']);
+const emit = defineEmits(['toggle-layer', 'reload-layers', 'toggle-sr', 'fly-sr']);
 
 const popoverOpen = ref(false);
 const rootRef = ref(null);
@@ -269,6 +296,31 @@ onUnmounted(() => {
     height: 8px;
     border-radius: 2px;
     flex-shrink: 0;
+}
+
+.pop-sr-box {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed #333842;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.pop-sr-zones {
+    display: flex;
+    gap: 5px;
+}
+
+.pop-sr-fly {
+    flex: 1;
+    background: #1b2d38;
+    color: #67e8f9;
+}
+
+.pop-sr-fly:hover {
+    background: #233b49;
+    color: #cffafe;
 }
 
 .pop-actions {
