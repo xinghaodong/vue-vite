@@ -86,17 +86,6 @@
                             @change="v => $emit('toggle-sr', Boolean(v))"
                         />
                     </div>
-                    <div v-if="srZones.length" class="pop-sr-zones">
-                        <button
-                            v-for="z in srZones"
-                            :key="z.id"
-                            type="button"
-                            class="pop-btn pop-sr-fly"
-                            @click="$emit('fly-sr', z)"
-                        >
-                            定位{{ z.name }}
-                        </button>
-                    </div>
                 </div>
                 <div class="pop-actions">
                     <button type="button" class="pop-btn" @click="setAll(true)">全部显示</button>
@@ -116,10 +105,9 @@ defineProps({
     layersLoading: { type: Boolean, default: false },
     srAvailable: { type: Boolean, default: false },
     srEnabled: { type: Boolean, default: false },
-    srZones: { type: Array, default: () => [] },
 });
 
-const emit = defineEmits(['toggle-layer', 'reload-layers', 'toggle-sr', 'fly-sr']);
+const emit = defineEmits(['toggle-layer', 'reload-layers', 'toggle-sr']);
 
 const popoverOpen = ref(false);
 const rootRef = ref(null);
@@ -305,22 +293,6 @@ onUnmounted(() => {
     display: flex;
     flex-direction: column;
     gap: 6px;
-}
-
-.pop-sr-zones {
-    display: flex;
-    gap: 5px;
-}
-
-.pop-sr-fly {
-    flex: 1;
-    background: #1b2d38;
-    color: #67e8f9;
-}
-
-.pop-sr-fly:hover {
-    background: #233b49;
-    color: #cffafe;
 }
 
 .pop-actions {

@@ -56,11 +56,9 @@
             :layers-loading="layersLoading"
             :sr-available="srAvailable"
             :sr-enabled="srEnabled"
-            :sr-zones="srZones"
             @toggle-layer="setLayerVisible"
             @reload-layers="loadLayers"
             @toggle-sr="handleToggleSr"
-            @fly-sr="handleFlyToSr"
         />
 
         <!-- 右侧统一工作面板（Tab：AI 助手 / 校验报告 / 航点清单） -->
@@ -305,6 +303,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { ElMessage, ElMessageBox } from 'element-plus';
@@ -337,6 +336,8 @@ import { TDT_KEY, searchTiandituTaiyuanWithStatus } from './utils/tiandituSearch
 
 const { viewer, cursorLon, cursorLat, cursorHAE, cursorASL, cameraHeight, initCesium } =
     useCesiumViewer('aiRouteCesiumContainer');
+const route = useRoute();
+const router = useRouter();
 
 const {
     loading: layersLoading,
@@ -392,7 +393,6 @@ const activeSavedRouteName = ref('');
 // 局部 Real-ESRGAN 超分影像测试层（太原南站 / 迎泽公园 19-20 级，本地 8091 静态服务）
 const srAvailable = ref(false);
 const srEnabled = ref(true);
-const srZones = ref([]);
 let srLayers = [];
 let srBorders = [];
 let removeSrCamListener = null;
@@ -429,21 +429,6 @@ const handleToggleSr = visible => {
     viewer.value?.scene?.requestRender?.();
 };
 
-const handleFlyToSr = zone => {
-    const v = viewer.value;
-    const target = zone?.center || srZones.value[0]?.center;
-    if (!v || v.isDestroyed?.() || !target) return;
-    v.camera.flyTo({
-        destination: Cesium.Cartesian3.fromDegrees(target.lon, target.lat, 380),
-        orientation: {
-            heading: 0,
-            pitch: Cesium.Math.toRadians(-90),
-            roll: 0,
-        },
-        duration: 0.9,
-    });
-};
-
 const clearSrOverlay = () => {
     const v = viewer.value;
     if (removeSrCamListener) {
@@ -473,7 +458,6 @@ const initSrOverlay = async () => {
         if (!zones.length || v.isDestroyed?.()) return;
 
         clearSrOverlay();
-        srZones.value = zones;
 
         for (const z of zones) {
             const b = z?.bounds;
@@ -544,6 +528,22 @@ const miniBearMood = computed(() => {
 });
 
 const cleanPlaceName = name => String(name || '').replace(/【模拟起降点】/g, '').trim();
+
+// 接口异常已由 axios 响应拦截器统一弹窗提示，这里仅提示本地校验类错误，避免同一错误弹两次
+const notifyApiError = (err, fallback = '操作失败') => {
+    if (err?.status !== undefined || err?.data?.message) return;
+    ElMessage.error(err?.message || fallback);
+};
+
+// 保存/更新成功后：关闭当前页签并回到航线列表（列表页通过 opener 回调自动刷新）
+const closeAndReturnToList = () => {
+    if (window.opener && !window.opener.closed) {
+        window.opener.handleSaveSuccess?.();
+        window.close();
+        return;
+    }
+    router.push('/home/cesiumList');
+};
 
 const formatDuration = sec => {
     const s = Math.max(0, Math.round(sec || 0));
@@ -743,7 +743,7 @@ const loadInitialMeta = async () => {
         }
         syncMarkers();
     } catch (err) {
-        ElMessage.error(`加载地点/路网清单失败: ${err?.message || '请检查后端 PostGIS 连接'}`);
+        notifyApiError(err, '加载地点/路网清单失败，请检查后端 PostGIS 连接');
     }
 };
 
@@ -826,7 +826,7 @@ const handlePlanRoute = async () => {
             ElMessage.warning('航线已生成，但存在未通过校验项，请检查校验报告');
         }
     } catch (err) {
-        ElMessage.error(err?.response?.data?.message || err?.message || '航线规划失败');
+        notifyApiError(err, '航线规划失败');
     } finally {
         planning.value = false;
     }
@@ -854,7 +854,7 @@ const handleRevalidate = async () => {
             endPt: endPt.value,
         });
     } catch (err) {
-        ElMessage.error(err?.response?.data?.message || err?.message || '航线复核失败');
+        notifyApiError(err, '航线复核失败');
     } finally {
         validating.value = false;
     }
@@ -926,7 +926,7 @@ const refreshSavedRoutes = async () => {
         const data = res?.data ?? res;
         savedRoutes.value = Array.isArray(data?.list) ? data.list : [];
     } catch (err) {
-        ElMessage.error(err?.response?.data?.message || err?.message || '获取已保存航线失败');
+        notifyApiError(err, '获取已保存航线失败');
     } finally {
         savedLoading.value = false;
     }
@@ -967,8 +967,9 @@ const handleSaveRoute = async () => {
         activeSavedRouteName.value = saved?.name || name;
         ElMessage.success(`已保存航线「${activeSavedRouteName.value}」`);
         if (savedDrawerVisible.value) refreshSavedRoutes();
+        closeAndReturnToList();
     } catch (err) {
-        ElMessage.error(err?.response?.data?.message || err?.message || '保存航线失败');
+        notifyApiError(err, '保存航线失败');
     } finally {
         savingRoute.value = false;
     }
@@ -984,8 +985,9 @@ const handleUpdateSavedRoute = async () => {
         activeSavedRouteName.value = saved?.name || name;
         ElMessage.success(`已更新航线「${activeSavedRouteName.value}」`);
         if (savedDrawerVisible.value) refreshSavedRoutes();
+        closeAndReturnToList();
     } catch (err) {
-        ElMessage.error(err?.response?.data?.message || err?.message || '更新航线失败');
+        notifyApiError(err, '更新航线失败');
     } finally {
         savingRoute.value = false;
     }
@@ -1083,7 +1085,7 @@ const handleLoadSavedRoute = async id => {
         openRightTab('report');
         ElMessage.success(`已加载航线「${activeSavedRouteName.value}」`);
     } catch (err) {
-        ElMessage.error(err?.response?.data?.message || err?.message || '加载航线失败');
+        notifyApiError(err, '加载航线失败');
     } finally {
         loadingSavedId.value = null;
     }
@@ -1110,7 +1112,7 @@ const handleDeleteSavedRoute = async item => {
         ElMessage.success(`已删除「${item.name}」`);
         await refreshSavedRoutes();
     } catch (err) {
-        ElMessage.error(err?.response?.data?.message || err?.message || '删除航线失败');
+        notifyApiError(err, '删除航线失败');
     } finally {
         deletingSavedId.value = null;
     }
@@ -1230,7 +1232,7 @@ const handleExportKmz = async () => {
                 : `已导出 ${fileName}`,
         );
     } catch (err) {
-        ElMessage.error(err?.data?.message || err?.message || 'KMZ 导出失败');
+        notifyApiError(err, 'KMZ 导出失败');
     } finally {
         exporting.value = false;
     }
@@ -1605,7 +1607,7 @@ const handleConfirmPlaces = async ({ messageId, sourcePrompt, items = [], select
         }
     } catch (err) {
         chatLoading.value = false;
-        ElMessage.error(err?.response?.data?.message || err?.message || '缓存天地图地点失败');
+        notifyApiError(err, '缓存天地图地点失败');
         return;
     }
 
@@ -1749,11 +1751,17 @@ onMounted(async () => {
     loadLayers()
         .catch(err => {
             console.error('[aiRoutePlan] 加载空间图层失败:', err);
-            ElMessage.error(`加载空间图层失败: ${err?.message || '请确认 PG_ENABLED=true 并已重启后端'}`);
+            notifyApiError(err, '加载空间图层失败，请确认 PG_ENABLED=true 并已重启后端');
         })
         .finally(() => {
             initSrOverlay();
         });
+
+    // 从航线列表「编辑」进入时自动加载对应已保存航线
+    const queryId = Array.isArray(route.query?.id) ? route.query.id[0] : route.query?.id;
+    if (queryId) {
+        await handleLoadSavedRoute(String(queryId));
+    }
 });
 
 onUnmounted(() => {
