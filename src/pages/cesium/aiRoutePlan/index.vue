@@ -398,7 +398,17 @@ let srBorders = [];
 let removeSrCamListener = null;
 const SR_SHOW_MAX_HEIGHT_M = 2000;
 
-const getSrBaseUrl = () => `http://${window.location.hostname}:8091`;
+const getSrBaseUrl = () => {
+    const envUrl = String(import.meta.env.VITE_SR_TILES_URL || '').trim();
+    if (envUrl) return envUrl.replace(/\/+$/, '');
+    return `http://${window.location.hostname}:8091`;
+};
+
+const getTerrainBaseUrl = () => {
+    const envUrl = String(import.meta.env.VITE_TERRAIN_URL || '').trim();
+    if (envUrl) return envUrl.endsWith('/') ? envUrl : `${envUrl}/`;
+    return `http://${window.location.hostname}:8090/`;
+};
 
 const syncSrVisibilityByCamera = () => {
     const v = viewer.value;
@@ -1691,14 +1701,14 @@ onMounted(async () => {
     });
     if (!viewer.value) return;
 
-    // 本地山西地形服务（Quantized-Mesh 1.0，需启动 d:\xuexi\go\shanxi-dem\serve_terrain.js）
+    // 本地/同域山西地形服务（Quantized-Mesh 1.0，生产环境走 Nginx /terrain/，本地回退 :8090）
     try {
         viewer.value.terrainProvider = await Cesium.CesiumTerrainProvider.fromUrl(
-            `http://${window.location.hostname}:8090/`,
+            getTerrainBaseUrl(),
             { requestVertexNormals: true },
         );
     } catch (e) {
-        console.warn('本地山西地形 (8090) 加载失败，回退为平滑椭球面:', e);
+        console.warn('山西地形加载失败，回退为平滑椭球面:', e);
     }
 
     // 临时切换为 Cesium 官方全球地形（必须在 initCesium 注入 Ion Token 之后再调用）
