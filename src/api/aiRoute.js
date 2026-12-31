@@ -29,6 +29,19 @@ export function chatAiRoute(payload) {
 }
 
 /**
+ * 航线 AI 语音转文字（直传内存缓冲至后端 /route/stt，支持硅基流动 SenseVoiceSmall / 智谱 glm-asr-2512）
+ */
+export async function transcribeAiRouteAudio(blob, filename = 'voice.wav', options = {}) {
+    const formData = new FormData();
+    formData.append('file', blob, filename);
+    if (options?.provider) {
+        formData.append('provider', options.provider);
+    }
+    const res = await request.post('/route/stt', formData, { timeout: 40000 });
+    return res.data;
+}
+
+/**
  * 航点微调后的服务端强制合规校验
  */
 export function validateAiRoute(payload) {

@@ -1691,10 +1691,20 @@ onMounted(async () => {
     });
     if (!viewer.value) return;
 
+    // 本地山西地形服务（Quantized-Mesh 1.0，需启动 d:\xuexi\go\shanxi-dem\serve_terrain.js）
+    try {
+        viewer.value.terrainProvider = await Cesium.CesiumTerrainProvider.fromUrl(
+            `http://${window.location.hostname}:8090/`,
+            { requestVertexNormals: true },
+        );
+    } catch (e) {
+        console.warn('本地山西地形 (8090) 加载失败，回退为平滑椭球面:', e);
+    }
+
     // 临时切换为 Cesium 官方全球地形（必须在 initCesium 注入 Ion Token 之后再调用）
-    viewer.value.terrainProvider = await Cesium.createWorldTerrainAsync({
-        requestVertexNormals: true,
-    });
+    // viewer.value.terrainProvider = await Cesium.createWorldTerrainAsync({
+    //     requestVertexNormals: true,
+    // });
 
     viewer.value.imageryLayers.addImageryProvider(
         new Cesium.WebMapTileServiceImageryProvider({
