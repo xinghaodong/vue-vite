@@ -61,7 +61,7 @@
 
             <template #dropdown>
                 <el-dropdown-menu>
-                    <el-dropdown-item command="logout" divided>
+                    <el-dropdown-item command="logout">
                         <el-icon color="#f56c6c"><SwitchButton /></el-icon>
                         <span style="color: #f56c6c">退出登录</span>
                     </el-dropdown-item>

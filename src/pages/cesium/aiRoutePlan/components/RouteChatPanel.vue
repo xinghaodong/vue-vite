@@ -208,7 +208,7 @@
                 ></textarea>
                 <div class="composer-bar">
                     <button
-                        v-if="messages.length > 0"
+                        v-if="messages.length > 0 && !voiceHint"
                         type="button"
                         class="clear-btn"
                         :disabled="loading"
@@ -216,26 +216,63 @@
                     >
                         清空
                     </button>
+                    <span v-else-if="voiceHint" class="voice-hint" :class="{ 'is-err': voiceHintIsErr }">
+                        {{ voiceHint }}
+                    </span>
                     <span v-else class="bar-spacer"></span>
 
-                    <button
-                        type="button"
-                        class="send-circle"
-                        title="发送"
-                        :disabled="loading || !draft.trim()"
-                        @click="submit"
-                    >
-                        <svg viewBox="0 0 24 24" class="arrow-icon" aria-hidden="true">
-                            <path
-                                d="M12 19V5M12 5L6 11M12 5L18 11"
-                                stroke="currentColor"
-                                stroke-width="2.2"
-                                stroke-linecap="round"
-                                stroke-linejoin="round"
-                                fill="none"
-                            />
-                        </svg>
-                    </button>
+                    <div class="composer-actions">
+                        <button
+                            type="button"
+                            class="mic-circle"
+                            :class="{ 'is-recording': isRecording, 'is-transcribing': isTranscribing }"
+                            :title="isRecording ? '点击结束并识别' : isTranscribing ? '正在识别…' : '语音输入'"
+                            :disabled="loading || isTranscribing"
+                            @click="toggleRecording"
+                        >
+                            <span v-if="isRecording" class="voice-bars" aria-hidden="true">
+                                <i></i><i></i><i></i>
+                            </span>
+                            <span v-else-if="isTranscribing" class="mic-spinner"></span>
+                            <svg v-else viewBox="0 0 24 24" class="mic-icon" aria-hidden="true">
+                                <path
+                                    d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"
+                                    stroke="currentColor"
+                                    stroke-width="1.9"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    fill="none"
+                                />
+                                <path
+                                    d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"
+                                    stroke="currentColor"
+                                    stroke-width="1.9"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    fill="none"
+                                />
+                            </svg>
+                        </button>
+
+                        <button
+                            type="button"
+                            class="send-circle"
+                            title="发送"
+                            :disabled="loading || isRecording || isTranscribing || !draft.trim()"
+                            @click="submit"
+                        >
+                            <svg viewBox="0 0 24 24" class="arrow-icon" aria-hidden="true">
+                                <path
+                                    d="M12 19V5M12 5L6 11M12 5L18 11"
+                                    stroke="currentColor"
+                                    stroke-width="2.2"
+                                    stroke-linecap="round"
+                                    stroke-linejoin="round"
+                                    fill="none"
+                                />
+                            </svg>
+                        </button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -245,6 +282,7 @@
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue';
 import AiBearAvatar from './AiBearAvatar.vue';
+import { useVoiceInput } from '../composables/useVoiceInput';
 
 const props = defineProps({
     messages: { type: Array, default: () => [] },
@@ -258,7 +296,45 @@ const scrollRef = ref(null);
 const inputRef = ref(null);
 const localSelections = reactive({});
 const flashMood = ref('');
+const voiceHint = ref('');
+const voiceHintIsErr = ref(false);
 let flashTimer = null;
+let voiceHintTimer = null;
+
+const setVoiceHint = (text, isErr = false, ms = 3200) => {
+    clearTimeout(voiceHintTimer);
+    voiceHint.value = text;
+    voiceHintIsErr.value = isErr;
+    if (text && ms > 0) {
+        voiceHintTimer = setTimeout(() => {
+            voiceHint.value = '';
+            voiceHintIsErr.value = false;
+        }, ms);
+    }
+};
+
+const { isRecording, isTranscribing, toggleRecording } = useVoiceInput({
+    onResult: (text, meta) => {
+        const cur = draft.value.trim();
+        draft.value = cur ? `${cur} ${text}` : text;
+        const label =
+            meta?.provider === 'siliconflow'
+                ? 'SenseVoice'
+                : meta?.provider === 'zhipu'
+                  ? 'glm-asr'
+                  : meta?.provider || 'STT';
+        const sec = meta?.elapsedMs ? ` ${(meta.elapsedMs / 1000).toFixed(1)}s` : '';
+        setVoiceHint(`${label}${meta?.fallbackUsed ? '兜底' : ''}${sec}`, false, 3000);
+        nextTick(() => {
+            autoResize();
+            inputRef.value?.focus();
+        });
+    },
+    onError: msg => {
+        setVoiceHint(msg, true, 4500);
+        setFlashMood('fail', 1600);
+    },
+});
 
 const setFlashMood = (mood, ms = 2400) => {
     clearTimeout(flashTimer);
@@ -275,22 +351,27 @@ const bearLook = computed(() => {
 });
 
 const bearMood = computed(() => {
-    if (props.loading) return 'thinking';
+    if (props.loading || isTranscribing.value) return 'thinking';
+    if (isRecording.value) return 'typing';
     if (flashMood.value) return flashMood.value;
     if (draft.value.trim().length > 0) return 'typing';
     return 'idle';
 });
 
 const bearStatusText = computed(() => {
+    if (isRecording.value) return '正在收音中，说完再点一次麦克风…';
+    if (isTranscribing.value) return '正在把语音转成文字…';
     if (bearMood.value === 'thinking') return '正在解析意图并校验航线…';
     if (bearMood.value === 'typing') return '正在认真听你的指令…';
     if (bearMood.value === 'success') return '航线已生成且校验通过！';
     if (bearMood.value === 'fail') return '有点小状况，换个说法试试~';
     if (bearMood.value === 'shy') return '已准备好重新出发~';
-    return props.messages.length === 0 ? '点我互动 · 说一句话就能规划航线' : '随时可以改高度、速度或加巡检点';
+    return props.messages.length === 0 ? '点我互动 · 打字或说话就能规划航线' : '随时可以改高度、速度或加巡检点';
 });
 
 const musePillText = computed(() => {
+    if (isRecording.value) return '收音中…';
+    if (isTranscribing.value) return '转写中…';
     if (bearMood.value === 'thinking') return '算路中…';
     if (bearMood.value === 'typing') return '听你说';
     if (bearMood.value === 'success') return '搞定 ✓';
@@ -425,6 +506,7 @@ watch(
 
 onBeforeUnmount(() => {
     clearTimeout(flashTimer);
+    clearTimeout(voiceHintTimer);
 });
 </script>
 
@@ -1041,6 +1123,120 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 8px;
+}
+
+.composer-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.voice-hint {
+    flex: 1;
+    min-width: 0;
+    font-size: 11.5px;
+    color: #7dd3fc;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.voice-hint.is-err {
+    color: #fca5a5;
+}
+
+.mic-circle {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: #a1a1aa;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background-color 0.16s ease, color 0.16s ease, transform 0.15s ease;
+    flex-shrink: 0;
+}
+
+.mic-circle:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    color: #f4f4f5;
+}
+
+.mic-circle.is-recording {
+    background: #e05252;
+    color: #ffffff;
+}
+
+.mic-circle.is-recording:hover:not(:disabled) {
+    background: #eb5e5e;
+    transform: scale(1.03);
+}
+
+.mic-circle.is-transcribing {
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
+    cursor: wait;
+}
+
+.mic-circle:disabled:not(.is-transcribing) {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+.mic-icon {
+    width: 16px;
+    height: 16px;
+}
+
+.voice-bars {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2.5px;
+    height: 12px;
+}
+
+.voice-bars i {
+    display: block;
+    width: 2.2px;
+    height: 5px;
+    border-radius: 999px;
+    background: #ffffff;
+    animation: voice-wave 0.9s ease-in-out infinite;
+}
+
+.voice-bars i:nth-child(2) {
+    height: 10px;
+    animation-delay: 0.15s;
+}
+
+.voice-bars i:nth-child(3) {
+    height: 6px;
+    animation-delay: 0.3s;
+}
+
+.mic-spinner {
+    width: 13px;
+    height: 13px;
+    border: 1.8px solid rgba(125, 211, 252, 0.25);
+    border-top-color: #7dd3fc;
+    border-radius: 50%;
+    animation: mic-spin 0.8s linear infinite;
+}
+
+@keyframes voice-wave {
+    0%, 100% { height: 4px; opacity: 0.85; }
+    50% { height: 11px; opacity: 1; }
+}
+
+@keyframes mic-spin {
+    to { transform: rotate(360deg); }
 }
 
 .bar-spacer {

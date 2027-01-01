@@ -62,6 +62,8 @@
                     :model-value="selectedDockId"
                     filterable
                     clearable
+                    fit-input-width
+                    popper-class="ai-route-select-popper"
                     size="small"
                     placeholder="选择机巢或起降点"
                     class="w-full"
@@ -123,6 +125,8 @@
                     v-model="quickAddPlaceId"
                     filterable
                     clearable
+                    fit-input-width
+                    popper-class="ai-route-select-popper"
                     size="small"
                     placeholder="从地点库快捷添加巡检点..."
                     class="w-full quick-add"
@@ -176,6 +180,8 @@
                     :model-value="selectedEndId"
                     filterable
                     clearable
+                    fit-input-width
+                    popper-class="ai-route-select-popper"
                     size="small"
                     placeholder="选择目的地或地标"
                     class="w-full"
@@ -323,6 +329,8 @@
                             clearable
                             collapse-tags
                             collapse-tags-tooltip
+                            fit-input-width
+                            popper-class="ai-route-select-popper"
                             size="small"
                             :remote-method="q => $emit('search-roads', q)"
                             placeholder="默认不选，可选填路名贴路飞行"
@@ -1110,5 +1118,53 @@ const handleQuickAdd = placeId => {
 .fh-left-rail :deep(.el-switch.is-checked .el-switch__core) {
     border-color: #1f9dff;
     background-color: #1f9dff;
+}
+</style>
+
+<style>
+/* 下拉面板挂载在 body 下，全局统一为与左侧栏一致的黑色主题 */
+.ai-route-select-popper.el-popper {
+    background: #1c1e23 !important;
+    border: 1px solid #333842 !important;
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5) !important;
+}
+
+.ai-route-select-popper.el-popper .el-popper__arrow::before {
+    background: #1c1e23 !important;
+    border-color: #333842 !important;
+}
+
+.ai-route-select-popper .el-select-dropdown__list {
+    padding: 4px 0;
+}
+
+.ai-route-select-popper .el-select-dropdown__item {
+    height: 30px;
+    line-height: 30px;
+    font-size: 12.5px;
+    color: #d1d5db;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.ai-route-select-popper .el-select-dropdown__item.is-hovering {
+    background: #2a2c32;
+    color: #ffffff;
+}
+
+.ai-route-select-popper .el-select-dropdown__item.is-selected {
+    color: #1f9dff;
+    font-weight: 600;
+}
+
+.ai-route-select-popper .el-select-dropdown__empty {
+    color: #9aa0a6;
+    font-size: 12.5px;
+}
+
+.ai-route-select-popper .el-scrollbar__bar .el-scrollbar__thumb {
+    background: #4a4a4a;
 }
 </style>

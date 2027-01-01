@@ -70,13 +70,23 @@ const getRouteTableData = async (params = {}) => {
     };
 };
 
-// 新增航线
-const addList = () => {
+// 新开页签进入 AI 航线规划工作台
+const openAiRoutePlan = query => {
     const routeData = proxy.$router.resolve({
-        path: '/newcesium',
-        query: { token: sessionStorage.getItem('token') },
+        path: '/ai-route-plan',
+        query,
     });
     window.open(routeData.href, '_blank');
+};
+
+// 新增航线（新开页签进入 AI 航线规划工作台）
+const addList = () => {
+    openAiRoutePlan({});
+};
+
+// 编辑（新开页签进入工作台并自动加载对应航线）
+const handleEdit = row => {
+    openAiRoutePlan({ id: row ? row.id : '' });
 };
 
 // 监听子窗口保存完成广播
@@ -88,14 +98,6 @@ window.handleSaveSuccess = () => {
 onUnmounted(() => {
     delete window.handleSaveSuccess;
 });
-
-// 编辑
-const handleEdit = row => {
-    proxy.$router.push({
-        path: '/home/newcesium',
-        query: { idkey: row ? row.id : '' },
-    });
-};
 
 // 删除
 const handleDelete = row => {
